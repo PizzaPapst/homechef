@@ -1,0 +1,90 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SourceType {
+  WEB
+  SOCIAL
+  SCREENSHOT
+  MANUAL
+}
+
+enum UnitSystem {
+  METRIC
+  IMPERIAL
+}
+
+model Recipe {
+  id              Int           @id @default(autoincrement())
+  title           String
+  description     String?
+  sourceType      SourceType    @default(MANUAL)
+  sourceUrl       String?
+  imageUrl        String?
+  servings        Int           @default(2)
+  prepTimeMinutes Int?
+  cookTimeMinutes Int?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  ingredients     Ingredient[]
+  instructions    Instruction[]
+  notes           RecipeNote[]
+}
+
+model Ingredient {
+  id             Int     @id @default(autoincrement())
+  recipeId       Int
+  recipe         Recipe  @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  name           String
+  normalizedName String
+  amount         Float?
+  unit           String?
+  stepNumber     Int?
+  orderIndex     Int     @default(0)
+}
+
+model Instruction {
+  id         Int    @id @default(autoincrement())
+  recipeId   Int
+  recipe     Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  stepNumber Int
+  text       String
+}
+
+model RecipeNote {
+  id        Int      @id @default(autoincrement())
+  recipeId  Int
+  recipe    Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  text      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ShoppingItem {
+  id                  Int       @id @default(autoincrement())
+  name                String
+  normalizedName      String
+  amount              Float?
+  unit                String?
+  note                String?
+  noteIsCustom        Boolean   @default(false)
+  checked             Boolean   @default(false)
+  checkedAt           DateTime?
+  sourceRecipeTitles  String[]  @default([])
+  sourceContributions Json      @default("[]")
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+}
+
+model AppSettings {
+  id            Int        @id @default(1)
+  unitSystem    UnitSystem @default(METRIC)
+  pantryStaples String[]   @default(["Salz", "Pfeffer", "Olivenöl", "Wasser", "Zucker", "Butter"])
+  updatedAt     DateTime   @updatedAt
+}

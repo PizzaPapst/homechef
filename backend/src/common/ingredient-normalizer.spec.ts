@@ -1,0 +1,134 @@
+import {
+  isPantryStapleMatch,
+  normalizeIngredientName,
+  splitComboIngredient,
+  stripPreparationSuffixes,
+} from './ingredient-normalizer';
+
+describe('ingredient-normalizer (K8)', () => {
+  it('normalizes German plurals, synonyms and umlauts consistently', () => {
+    expect(normalizeIngredientName('Zwiebeln')).toBe('zwiebel');
+    expect(normalizeIngredientName('Tomaten')).toBe('tomate');
+    expect(normalizeIngredientName('Eier')).toBe('ei');
+    expect(normalizeIngredientName('Kartoffeln')).toBe('kartoffel');
+    expect(normalizeIngredientName('Nudeln')).toBe('nudel');
+    expect(normalizeIngredientName('Pasta')).toBe('nudel');
+    expect(normalizeIngredientName('Rote Linsen')).toBe('rote linse');
+    expect(normalizeIngredientName('Olivenöl')).toBe('olivenoel');
+    expect(normalizeIngredientName('Sojasoße')).toBe('sojasosse');
+    expect(normalizeIngredientName('Äpfel')).toBe('apfel');
+    expect(normalizeIngredientName('Möhren')).toBe('karotte');
+    expect(normalizeIngredientName('Frische Kirschtomaten')).toBe('tomate');
+    expect(normalizeIngredientName('Brauner Zucker')).toBe('zucker');
+    expect(normalizeIngredientName('Schwarzer Pfeffer')).toBe('pfeffer');
+  });
+
+  it('preserves product-changing modifiers (tomaten, paprika, knoblauch)', () => {
+    expect(normalizeIngredientName('stückige Tomaten')).toBe('gehackte tomate');
+    expect(normalizeIngredientName('Stückige Tomate')).toBe('gehackte tomate');
+    expect(normalizeIngredientName('gehackte Tomaten')).toBe('gehackte tomate');
+    expect(normalizeIngredientName('Dosentomaten')).toBe('gehackte tomate');
+    expect(normalizeIngredientName('passierte Tomaten')).toBe('passierte tomate');
+    expect(normalizeIngredientName('geschälte Tomaten')).toBe('geschaelte tomate');
+    expect(normalizeIngredientName('Paprika')).toBe('paprika');
+    expect(normalizeIngredientName('Paprikapulver')).toBe('paprikapulver');
+    expect(normalizeIngredientName('Knoblauchzehen')).toBe('knoblauch');
+    expect(normalizeIngredientName('Knoblauchpulver')).toBe('knoblauchpulver');
+    expect(normalizeIngredientName('Knoblauchgranulat')).toBe('knoblauchgranulat');
+  });
+
+  it('splits combo ingredients and matches pantry staples accurately', () => {
+    const defaultStaples = [
+      'Salz',
+      'Pfeffer',
+      'Olivenöl',
+      'Wasser',
+      'Zucker',
+      'Butter',
+    ];
+
+    expect(splitComboIngredient('Salz & Pfeffer')).toEqual(['Salz', 'Pfeffer']);
+    expect(splitComboIngredient('Salz und Pfeffer')).toEqual(['Salz', 'Pfeffer']);
+
+    expect(isPantryStapleMatch('Salz & Pfeffer', defaultStaples)).toBe(true);
+    expect(isPantryStapleMatch('Salz und Pfeffer', defaultStaples)).toBe(true);
+    expect(isPantryStapleMatch('Extra natives Olivenöl', defaultStaples)).toBe(true);
+    expect(isPantryStapleMatch('Brauner Zucker', defaultStaples)).toBe(true);
+    expect(isPantryStapleMatch('Zitronensaft & Salz', defaultStaples)).toBe(false);
+    expect(isPantryStapleMatch('stückige Tomaten', defaultStaples)).toBe(false);
+  });
+
+  it('strips comma preparation suffixes while preserving real combos (Ticket 07)', () => {
+    expect(stripPreparationSuffixes('Knoblauchzehen, fein gehackt')).toBe(
+      'Knoblauchzehen',
+    );
+    expect(stripPreparationSuffixes('Zwiebel, gewürfelt')).toBe('Zwiebel');
+    expect(stripPreparationSuffixes('Ingwer, frisch gerieben')).toBe('Ingwer');
+    expect(stripPreparationSuffixes('Salz, Pfeffer')).toBe('Salz, Pfeffer');
+
+    expect(normalizeIngredientName('Knoblauchzehen, fein gehackt')).toBe(
+      'knoblauch',
+    );
+    expect(normalizeIngredientName('Ingwer, frisch gerieben')).toBe('ingwer');
+    expect(
+      splitComboIngredient('Knoblauchzehen, fein gehackt'),
+    ).toEqual(['Knoblauchzehen']);
+    expect(splitComboIngredient('Salz, Pfeffer')).toEqual(['Salz', 'Pfeffer']);
+
+    expect(
+      isPantryStapleMatch('Knoblauchzehen, fein gehackt', ['Knoblauch']),
+    ).toBe(true);
+    expect(isPantryStapleMatch('Knoblauchpulver', ['Knoblauch'])).toBe(false);
+    expect(isPantryStapleMatch('Salz, Pfeffer', ['Salz', 'Pfeffer'])).toBe(
+      true,
+    );
+    expect(isPantryStapleMatch('Salz, Pfeffer', ['Salz'])).toBe(false);
+  });
+
+  it('strips flour type numbers and egg sizes so Weizenmehl Typ 405 normalizes to mehl', () => {
+    expect(stripPreparationSuffixes('Weizenmehl, Typ 405')).toBe('Weizenmehl');
+    expect(stripPreparationSuffixes('Mehl, Typ 405')).toBe('Mehl');
+    expect(stripPreparationSuffixes('Eier, Gr. M')).toBe('Eier');
+
+    expect(normalizeIngredientName('Weizenmehl, Typ 405')).toBe('mehl');
+    expect(normalizeIngredientName('Weizenmehl Type 550')).toBe('mehl');
+    expect(normalizeIngredientName('Mehl, Typ 405')).toBe('mehl');
+    expect(normalizeIngredientName('Mehl (Typ 405)')).toBe('mehl');
+    expect(normalizeIngredientName('Roggenmehl, Typ 1150')).toBe('roggenmehl');
+    expect(normalizeIngredientName('Dinkelmehl Type 630')).toBe('dinkelmehl');
+    expect(normalizeIngredientName('Paniermehl')).toBe('paniermehl');
+    expect(normalizeIngredientName('Eier, Gr. M')).toBe('ei');
+    expect(normalizeIngredientName('Eier Größe L')).toBe('ei');
+  });
+
+  it('strips general purpose/usage comma suffixes like "zum Arbeiten", "zum Bestäuben", "für die Form" while keeping comma combos', () => {
+    expect(stripPreparationSuffixes('Mehl, zum Arbeiten')).toBe('Mehl');
+    expect(stripPreparationSuffixes('Puderzucker, zum Bestäuben')).toBe(
+      'Puderzucker',
+    );
+    expect(stripPreparationSuffixes('Butter, für die Form')).toBe('Butter');
+    expect(stripPreparationSuffixes('Mehl, gesiebt, zum Ausrollen')).toBe(
+      'Mehl',
+    );
+    expect(stripPreparationSuffixes('Äpfel, ohne Schale')).toBe('Äpfel');
+    expect(stripPreparationSuffixes('Zitrone, aus biologischem Anbau')).toBe(
+      'Zitrone',
+    );
+    expect(stripPreparationSuffixes('Knoblauch, nach Belieben')).toBe(
+      'Knoblauch',
+    );
+    expect(stripPreparationSuffixes('Sahne, steif geschlagen')).toBe('Sahne');
+
+    expect(normalizeIngredientName('Mehl, zum Arbeiten')).toBe('mehl');
+    expect(normalizeIngredientName('Puderzucker, zum Bestäuben')).toBe(
+      'puderzucker',
+    );
+    expect(normalizeIngredientName('Butter, für die Form')).toBe('butter');
+
+    // Real comma-separated combo ingredients remain intact
+    expect(stripPreparationSuffixes('Salz, Pfeffer')).toBe('Salz, Pfeffer');
+    expect(stripPreparationSuffixes('Zucker, Zimt')).toBe('Zucker, Zimt');
+    expect(splitComboIngredient('Salz, Pfeffer')).toEqual(['Salz', 'Pfeffer']);
+    expect(splitComboIngredient('Zucker, Zimt')).toEqual(['Zucker', 'Zimt']);
+  });
+});

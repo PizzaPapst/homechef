@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rezeptbuch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rezeptbuch_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-rezeptbuch}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rezeptbuch} -d ${POSTGRES_DB:-rezeptbuch}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rezeptbuch-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      DATABASE_URL: ${DATABASE_URL:-postgresql://rezeptbuch:rezeptbuch_dev_pw@postgres:5432/rezeptbuch?schema=public}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      YTDLP_COOKIES_FILE: ${YTDLP_COOKIES_FILE:-}
+      APIFY_API_TOKEN: ${APIFY_API_TOKEN:-}
+      APIFY_INSTAGRAM_ACTOR: ${APIFY_INSTAGRAM_ACTOR:-}
+      YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+      APIFY_YOUTUBE_ACTOR: ${APIFY_YOUTUBE_ACTOR:-}
+      APIFY_WEB_ACTOR: ${APIFY_WEB_ACTOR:-}
+      ADMIN_RESET_KEY: ${ADMIN_RESET_KEY:-eval-reset-2026}
+    volumes:
+      - uploads_data:/app/uploads
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    command: ["sh", "-c", "npx prisma db push --skip-generate && node dist/main"]
+    networks:
+      - rezeptbuch-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    networks:
+      - rezeptbuch-net
+
+volumes:
+  pgdata:
+  uploads_data:
+
+networks:
+  rezeptbuch-net:
+    driver: bridge

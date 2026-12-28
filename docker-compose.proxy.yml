@@ -1,0 +1,9 @@
+services:
+  frontend:
+    networks:
+      - rezeptbuch-net
+      - proxy-net
+
+networks:
+  proxy-net:
+    external: true

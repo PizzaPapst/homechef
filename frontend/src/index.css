@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-editorial: "Newsreader", Georgia, "Times New Roman", serif;
+
+  /* Rezeptbuch / Primitives & Color */
+  --color-backdrop: #EFECE4;
+  --color-paper: #F7F4EE;
+  --color-card: #FDFBF7;
+  --color-raised: #EFE9DF;
+  --color-success-soft: #EEF4F0;
+  --color-accent-soft: #EEF4F0;
+  --color-danger-soft: #FAF0EE;
+
+  --color-ink: #1F1B16;
+  --color-ink-secondary: #5E554A;
+  --color-ink-muted: #756C60;
+
+  --color-accent: #2F5D46;
+  --color-accent-hover: #254B38;
+  --color-danger: #B83B3B;
+  --color-danger-hover: #992F2F;
+
+  /* Rezeptbuch / Layout Radii */
+  --radius-chip: 6px;
+  --radius-input: 8px;
+  --radius-control: 10px;
+  --radius-segmented: 12px;
+  --radius-card: 14px;
+  --radius-sheet: 20px;
+
+  /* Elevation Shadows */
+  --shadow-card: 0 1px 2px rgba(31, 27, 22, 0.04);
+  --shadow-sheet: 0 -8px 24px rgba(31, 27, 22, 0.12);
+  --shadow-floating: 0 1px 2px rgba(31, 27, 22, 0.08);
+}
+
+:root {
+  --hairline: rgba(31, 27, 22, 0.08);
+  --hairline-strong: rgba(31, 27, 22, 0.14);
+  --ease-craft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    color: var(--color-ink);
+    background-color: var(--color-backdrop);
+  }
+
+  body {
+    background-color: var(--color-backdrop);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    transition-timing-function: var(--ease-craft);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid rgba(47, 93, 70, 0.45);
+    outline-offset: 2px;
+  }
+
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
+}
+
+.font-ui {
+  font-family: var(--font-sans);
+}
+
+.text-display-title {
+  font-family: var(--font-editorial);
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.text-section-heading {
+  font-family: var(--font-editorial);
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 400;
+}
+
+.text-subsection-heading {
+  font-family: var(--font-editorial);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 400;
+}
+
+.text-card-title {
+  font-family: var(--font-editorial);
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: 500;
+}
+
+.border-hairline {
+  border-color: var(--hairline);
+}
+
+.border-hairline-strong {
+  border-color: var(--hairline-strong);
+}
+
+.divide-hairline > :not(:last-child) {
+  border-color: var(--hairline);
+}
+
+.shadow-card {
+  box-shadow: var(--shadow-card);
+}
+
+.shadow-sheet {
+  box-shadow: var(--shadow-sheet);
+}
+
+.shadow-floating {
+  box-shadow: var(--shadow-floating);
+}
+
+.blur-bar {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-page-in {
+  animation: page-in 260ms var(--ease-craft) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-in {
+    animation: none;
+  }
+}

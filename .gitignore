@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+backend/.env
+frontend/.env
+cookies.txt
+backend/cookies.txt
+*.cookies.txt
+uploads/
+backend/uploads/
