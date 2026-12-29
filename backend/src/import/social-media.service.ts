@@ -53,6 +53,7 @@ export interface SocialExtractOptions {
     blogUrl: string,
     signal?: AbortSignal,
   ) => Promise<(ParsedRecipeShape & { imageUrl?: string | null }) | null>;
+  existingIngredients?: string[];
 }
 
 const DEFAULT_USER_AGENT =
@@ -506,7 +507,12 @@ export class SocialMediaService {
           payload.title,
           payload.description,
           signal,
-          { requireExplicitInstructions: hasMediaForDeeperStages },
+          {
+            requireExplicitInstructions: hasMediaForDeeperStages,
+            ...(options?.existingIngredients?.length
+              ? { existingIngredients: options.existingIngredients }
+              : {}),
+          },
         );
         if (this.isCompleteRecipe(parsed)) {
           return {
@@ -557,7 +563,12 @@ export class SocialMediaService {
             payload.title,
             combinedWithComments,
             signal,
-            { requireExplicitInstructions: hasMediaAfterComments },
+            {
+              requireExplicitInstructions: hasMediaAfterComments,
+              ...(options?.existingIngredients?.length
+                ? { existingIngredients: options.existingIngredients }
+                : {}),
+            },
           );
           if (this.isCompleteRecipe(parsed)) {
             return {
@@ -625,6 +636,9 @@ export class SocialMediaService {
             contextText: contextParts || undefined,
             signal,
             detail: images.length > 6 ? 'low' : undefined,
+            ...(options?.existingIngredients?.length
+              ? { existingIngredients: options.existingIngredients }
+              : {}),
           });
           if (this.isCompleteRecipe(parsed)) {
             return {
@@ -704,11 +718,18 @@ export class SocialMediaService {
         ]
           .filter((s) => s && s.trim().length > 0)
           .join('\n\n');
-        const parsed = await this.aiService.parseRecipeFromSocialMedia(
-          payload.title,
-          combined,
-          signal,
-        );
+        const parsed = options?.existingIngredients?.length
+          ? await this.aiService.parseRecipeFromSocialMedia(
+              payload.title,
+              combined,
+              signal,
+              { existingIngredients: options.existingIngredients },
+            )
+          : await this.aiService.parseRecipeFromSocialMedia(
+              payload.title,
+              combined,
+              signal,
+            );
         if (this.isCompleteRecipe(parsed)) {
           return {
             parsed,
@@ -852,11 +873,18 @@ export class SocialMediaService {
                   .filter((s) => s && s.trim().length > 0)
                   .join('\n\n');
 
-                const parsed = await this.aiService.parseRecipeFromSocialMedia(
-                  payload.title,
-                  combined,
-                  signal,
-                );
+                const parsed = options?.existingIngredients?.length
+                  ? await this.aiService.parseRecipeFromSocialMedia(
+                      payload.title,
+                      combined,
+                      signal,
+                      { existingIngredients: options.existingIngredients },
+                    )
+                  : await this.aiService.parseRecipeFromSocialMedia(
+                      payload.title,
+                      combined,
+                      signal,
+                    );
                 if (this.isCompleteRecipe(parsed)) {
                   return {
                     parsed,
@@ -914,6 +942,9 @@ export class SocialMediaService {
                   {
                     contextText: contextParts || undefined,
                     signal,
+                    ...(options?.existingIngredients?.length
+                      ? { existingIngredients: options.existingIngredients }
+                      : {}),
                   },
                 );
                 if (this.isCompleteRecipe(parsed)) {

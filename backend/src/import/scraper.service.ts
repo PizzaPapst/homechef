@@ -13,6 +13,7 @@ import {
   cleanIngredientName,
   normalizeIngredientName,
 } from '../common/ingredient-normalizer';
+import { applyEnrichedIngredientItems } from '../common/ingredient-enrichment';
 import {
   cleanRecipeDescription,
   cleanRecipeTitle,
@@ -147,6 +148,7 @@ export class ScraperService {
   async scrapeFromUrl(
     url: string,
     signal?: AbortSignal,
+    options?: { existingIngredients?: string[] },
   ): Promise<ScrapedRecipeRaw> {
     if (signal?.aborted) {
       const err = new Error('Vorgang abgebrochen.');
@@ -155,15 +157,16 @@ export class ScraperService {
     }
 
     if (this.isSocialMediaUrl(url)) {
-      return this.scrapeSocialMedia(url, signal);
+      return this.scrapeSocialMedia(url, signal, options);
     }
 
-    return this.scrapeHtmlDocument(url, signal);
+    return this.scrapeHtmlDocument(url, signal, options);
   }
 
   async scrapeWebPageOnly(
     blogUrl: string,
     signal?: AbortSignal,
+    options?: { existingIngredients?: string[] },
   ): Promise<(ParsedRecipeShape & { imageUrl?: string | null }) | null> {
     if (signal?.aborted) {
       const err = new Error('Vorgang abgebrochen.');
@@ -174,7 +177,7 @@ export class ScraperService {
       return null;
     }
 
-    const raw = await this.scrapeHtmlDocument(blogUrl, signal);
+    const raw = await this.scrapeHtmlDocument(blogUrl, signal, options);
     if (raw.ingredients.length < 1 || raw.instructions.length < 1) {
       return null;
     }
@@ -379,6 +382,7 @@ export class ScraperService {
   private async scrapeHtmlDocument(
     url: string,
     signal?: AbortSignal,
+    options?: { existingIngredients?: string[] },
   ): Promise<ScrapedRecipeRaw> {
     let html = '';
     let apifyFallbackText: string | null = null as string | null;
@@ -499,17 +503,21 @@ export class ScraperService {
 
         if (this.aiService.isConfigured()) {
           try {
+            const enrichInput: Parameters<AiService['enrichImportedRecipe']>[0] = {
+              title: mapped.title,
+              description: mapped.description,
+              ingredients: mapped.ingredients.map((i) => ({
+                name: i.name,
+                amount: i.amount,
+                unit: i.unit,
+              })),
+              instructions: mapped.instructions,
+            };
+            if (options?.existingIngredients?.length) {
+              enrichInput.existingIngredients = options.existingIngredients;
+            }
             const enriched = await this.aiService.enrichImportedRecipe(
-              {
-                title: mapped.title,
-                description: mapped.description,
-                ingredients: mapped.ingredients.map((i) => ({
-                  name: i.name,
-                  amount: i.amount,
-                  unit: i.unit,
-                })),
-                instructions: mapped.instructions,
-              },
+              enrichInput,
               signal,
             );
 
@@ -520,60 +528,10 @@ export class ScraperService {
               mapped.description = cleanRecipeDescription(enriched.description);
             }
             if (enriched.items.length > 0) {
-              const hasExplicitIndices = enriched.items.some(
-                (e) => typeof e.index === 'number' && Number.isInteger(e.index),
+              mapped.ingredients = applyEnrichedIngredientItems(
+                mapped.ingredients,
+                enriched.items,
               );
-              mapped.ingredients = mapped.ingredients.map((ing, idx) => {
-                const match = hasExplicitIndices
-                  ? enriched.items.find((e) => e.index === idx) ??
-                    enriched.items.find(
-                      (e) => e.name.toLowerCase() === ing.name.toLowerCase(),
-                    )
-                  : enriched.items.find(
-                      (e) => e.name.toLowerCase() === ing.name.toLowerCase(),
-                    ) ?? enriched.items[idx];
-
-                const cleanedName =
-                  typeof match?.name === 'string' && match.name.trim().length > 0
-                    ? cleanIngredientName(match.name.trim()) || match.name.trim()
-                    : ing.name;
-
-                const nextAmount =
-                  typeof match?.amount === 'number' &&
-                  Number.isFinite(match.amount) &&
-                  match.amount > 0
-                    ? match.amount
-                    : match?.amount === null && ing.amount === null
-                      ? null
-                      : ing.amount;
-
-                const nextUnit =
-                  typeof match?.unit === 'string' && match.unit.trim().length > 0
-                    ? normalizeShoppingUnit(match.unit) ?? ing.unit
-                    : match?.unit === null &&
-                        ing.amount === null &&
-                        match?.amount === null
-                      ? null
-                      : ing.unit;
-
-                const nextStepNumber =
-                  ing.stepNumber ??
-                  (typeof match?.stepNumber === 'number' &&
-                  Number.isInteger(match.stepNumber) &&
-                  match.stepNumber > 0
-                    ? match.stepNumber
-                    : null);
-
-                return {
-                  ...ing,
-                  name: cleanedName,
-                  amount: nextAmount,
-                  unit: nextUnit,
-                  // Ticket 12 §3: NEVER overwrite deterministic normalizedName from AI
-                  normalizedName: normalizeIngredientName(cleanedName),
-                  stepNumber: nextStepNumber,
-                };
-              });
             }
           } catch (err: any) {
             if (signal?.aborted || isAbortError(err)) {
@@ -615,7 +573,11 @@ export class ScraperService {
       );
     }
 
-    const aiParsed = await this.aiService.parseRecipeFromHtml(cleanedText, signal);
+    const aiParsed = options?.existingIngredients?.length
+      ? await this.aiService.parseRecipeFromHtml(cleanedText, signal, {
+          existingIngredients: options.existingIngredients,
+        })
+      : await this.aiService.parseRecipeFromHtml(cleanedText, signal);
     const mappedAi = this.mapAiShapeToScraped(
       aiParsed,
       SourceType.WEB,
@@ -637,12 +599,17 @@ export class ScraperService {
   private async scrapeSocialMedia(
     url: string,
     signal?: AbortSignal,
+    options?: { existingIngredients?: string[] },
   ): Promise<ScrapedRecipeRaw> {
     // Prüfe OpenAI-Key explizit vorab -> 503 Service Unavailable falls nicht konfiguriert
     this.aiService.assertConfigured();
 
     const extraction = await this.socialMediaService.extractRecipe(url, signal, {
-      fetchExternalRecipe: (blogUrl, sig) => this.scrapeWebPageOnly(blogUrl, sig),
+      fetchExternalRecipe: (blogUrl, sig) =>
+        this.scrapeWebPageOnly(blogUrl, sig, options),
+      ...(options?.existingIngredients?.length
+        ? { existingIngredients: options.existingIngredients }
+        : {}),
     });
     return this.mapAiShapeToScraped(
       extraction.parsed,

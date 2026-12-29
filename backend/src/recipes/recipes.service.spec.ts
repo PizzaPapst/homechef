@@ -623,4 +623,30 @@ describe('RecipesService (Tickets 11 & 16)', () => {
       expect(findMany).not.toHaveBeenCalled();
     });
   });
+
+  describe('getDistinctIngredientNames (Ticket V4-07)', () => {
+    it('returns frequency-ordered, case-insensitively deduplicated ingredient names', async () => {
+      const groupBy = jest.fn().mockResolvedValue([
+        { name: 'Spitzpaprika, rot', _count: { name: 5 } },
+        { name: 'spitzpaprika, rot', _count: { name: 2 } },
+        { name: 'Mehl', _count: { name: 4 } },
+        { name: '   ', _count: { name: 1 } },
+        { name: 'Lauch', _count: { name: 1 } },
+      ]);
+      const prismaMock = {
+        recipe: { findMany: jest.fn() },
+        ingredient: { groupBy },
+      } as unknown as PrismaService;
+      const service = new RecipesService(prismaMock);
+
+      const names = await service.getDistinctIngredientNames(10);
+      expect(names).toEqual(['Spitzpaprika, rot', 'Mehl', 'Lauch']);
+      expect(groupBy).toHaveBeenCalledWith({
+        by: ['name'],
+        _count: { name: true },
+        orderBy: [{ _count: { name: 'desc' } }, { name: 'asc' }],
+        take: 20,
+      });
+    });
+  });
 });

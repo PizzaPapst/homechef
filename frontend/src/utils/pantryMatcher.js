@@ -108,18 +108,34 @@ const EXACT_ALIAS_MAP = {
   cherrytomaten: 'tomate',
   'passierte tomaten': 'passierte tomate',
   'passierte tomate': 'passierte tomate',
+  'tomaten passiert': 'passierte tomate',
+  'tomaten passierte': 'passierte tomate',
+  'tomate passiert': 'passierte tomate',
   'gehackte tomaten': 'gehackte tomate',
   'gehackte tomate': 'gehackte tomate',
+  'tomaten gehackt': 'gehackte tomate',
+  'tomaten gehackte': 'gehackte tomate',
   'stückige tomaten': 'gehackte tomate',
   'stueckige tomaten': 'gehackte tomate',
   'stückige tomate': 'gehackte tomate',
   'stueckige tomate': 'gehackte tomate',
+  'tomaten stückig': 'gehackte tomate',
+  'tomaten stueckig': 'gehackte tomate',
+  'tomaten stückige': 'gehackte tomate',
+  'tomaten stueckige': 'gehackte tomate',
   dosentomaten: 'gehackte tomate',
   dosentomate: 'gehackte tomate',
   'geschälte tomaten': 'geschaelte tomate',
   'geschaelte tomaten': 'geschaelte tomate',
   'geschälte tomate': 'geschaelte tomate',
   'geschaelte tomate': 'geschaelte tomate',
+  'tomaten geschält': 'geschaelte tomate',
+  'tomaten geschaelt': 'geschaelte tomate',
+  'tomaten geschälte': 'geschaelte tomate',
+  'tomaten geschaelte': 'geschaelte tomate',
+  'getrocknete tomaten': 'getrocknete tomate',
+  'tomaten getrocknet': 'getrocknete tomate',
+  'tomaten getrocknete': 'getrocknete tomate',
   zwiebeln: 'zwiebel',
   zwiebel: 'zwiebel',
   speisezwiebeln: 'zwiebel',
@@ -142,6 +158,8 @@ const EXACT_ALIAS_MAP = {
   knoblauchgranulat: 'knoblauchgranulat',
   'rote linsen': 'rote linse',
   'rote linse': 'rote linse',
+  'linsen rot': 'rote linse',
+  'linsen rote': 'rote linse',
   linsen: 'linse',
   linse: 'linse',
   kokosmilch: 'kokosmilch',
@@ -343,6 +361,23 @@ function isPreparationClause(segment) {
   );
 }
 
+const PRODUCT_CHANGING_TOMATO_SUFFIXES = new Set([
+  'gehackt',
+  'gehackte',
+  'stückig',
+  'stueckig',
+  'stückige',
+  'stueckige',
+  'passiert',
+  'passierte',
+  'geschält',
+  'geschaelt',
+  'geschälte',
+  'geschaelte',
+  'getrocknet',
+  'getrocknete',
+]);
+
 export function stripPreparationSuffixes(raw) {
   if (!raw || typeof raw !== 'string') return '';
   const parts = raw
@@ -352,7 +387,19 @@ export function stripPreparationSuffixes(raw) {
   if (parts.length <= 1) {
     return raw.trim();
   }
-  while (parts.length > 1 && isPreparationClause(parts[parts.length - 1])) {
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1];
+    const baseLower = parts.slice(0, -1).join(', ').toLowerCase().trim();
+    const lastLower = last.toLowerCase().replace(/[.!?]/g, '').trim();
+    if (
+      (baseLower === 'tomate' || baseLower === 'tomaten') &&
+      PRODUCT_CHANGING_TOMATO_SUFFIXES.has(lastLower)
+    ) {
+      break;
+    }
+    if (!isPreparationClause(last)) {
+      break;
+    }
     parts.pop();
   }
   return parts.join(', ');

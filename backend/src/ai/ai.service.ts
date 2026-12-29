@@ -9,6 +9,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import OpenAI, { toFile } from 'openai';
+import { normalizeExistingIngredientVocabulary } from '../common/ingredient-enrichment';
 
 export interface ParsedRecipeShape {
   isRecipe?: boolean;
@@ -49,9 +50,24 @@ const INGREDIENT_CLEANING_RULES_PROMPT = [
   '- Keine Marken-, Handels- oder Eigenmarken-Namen in name: REWE Regional, REWE Bio, REWE Beste Wahl, REWE Feine Welt, EDEKA Bio, Gut & Günstig, ja!, K-Classic etc. konsequent entfernen (z. B. "REWE Regional Kohlrabi" -> "Kohlrabi").',
   '- Menge & Einheit sauber von name trennen: Verpackungs- und Stück-Einheiten (Dose, Stange, Bund, Becher, Pck., Scheibe, Zweig, Zehe, Knolle, Kopf, Glas) gehören ausschließlich in amount + unit, NIEMALS in name (z. B. "1 Stange REWE Regional Lauch" -> amount: 1, unit: "Stange", name: "Lauch").',
   '- Steht im String eine exakte metrische Gewichts- oder Volumenangabe (z. B. "1 kl. Dose/n Kidneybohnen (ca. 400 g)" oder "1 kl. Dose/n Mais (ca. 330 g)"), bevorzuge diese als amount/unit (amount: 400, unit: "g", name: "Kidneybohnen"), sonst amount: 1, unit: "Dose" – niemals "kl. Dose/n" im Namen.',
-  '- Natürliche, knappe Kochbuch-Namen auf Deutsch: verschachtelte Doppel-Klammern und Beispiel-Romane entfernen ("Gewürzmischung (mexikanische (z. B. Taco-Gewürz))" -> "Mexikanische Gewürzmischung" oder "Taco-Gewürz"), invertierte Adjektive glätten ("Gouda, geriebener" -> "Geriebener Gouda"; "Tomaten, stückige" -> "Stückige Tomaten"), reine Verwendungszusätze ("zum Arbeiten", "zum Bestäuben", "für die Form", "nach Geschmack") und irrelevante Sortenklammern wie "(vorwiegend festkochend)" weglassen.',
-  '- Produktverändernde Begriffe UNBEDINGT erhalten: z. B. "stückige Tomaten", "passierte Tomaten", "geschälte Tomaten", "Kokosmilch", "Knoblauchpulver", "Paprikapulver", "Roggenmehl", "Dinkelmehl", "Vollkornmehl", "Vanillezucker", "Puderzucker" niemals auf generische Grundbegriffe verkürzen.',
+  '- Einheitliches Format "Zutat, Zusatz": Steht die Zutat mit einer relevanten Eigenschaft, Farbe, Sorte oder Verarbeitungsform, steht IMMER die eigentliche Zutat vorne und der Zusatz kurz in Grundform hinter dem Komma – z. B. "Paprika, rot", "Paprika, gelb", "Spitzpaprika, rot", "Zwiebel, rot", "Linsen, rot", "Tomaten, stückig", "Tomaten, passiert", "Tomaten, gehackt", "Gouda, gerieben" (statt "rote Paprika", "rote Spitzpaprika", "Gouda, geriebener").',
+  '- Mengen-/Bedarfsangaben und reine Verwendungszwecke VOLLSTÄNDIG aus name entfernen: "nach Bedarf", "nach Geschmack", "nach Belieben", "etwas", "zum Arbeiten", "zum Bestäuben", "zum Braten", "zum Garnieren", "für die Form", "für das Blech" gehören NIEMALS in name (bei reinem "nach Bedarf" / "nach Geschmack" ist amount: null, unit: null). Verschachtelte Doppel-Klammern, Beispiel-Romane ("Gewürzmischung (mexikanische (z. B. Taco-Gewürz))" -> "Gewürzmischung, mexikanisch" oder "Taco-Gewürz") und irrelevante Sortenklammern wie "(vorwiegend festkochend)" weglassen.',
+  '- Produktverändernde Begriffe UNBEDINGT erhalten: z. B. "Tomaten, stückig" (stückige Tomaten), "Tomaten, passiert", "Tomaten, geschält", "Kokosmilch", "Knoblauchpulver", "Paprikapulver", "Roggenmehl", "Dinkelmehl", "Vollkornmehl", "Vanillezucker", "Puderzucker" niemals auf generische Grundbegriffe verkürzen.',
 ].join(' ');
+
+export function buildExistingIngredientsPrompt(
+  existingIngredients?: string[],
+): string {
+  const vocab = normalizeExistingIngredientVocabulary(existingIngredients, 250);
+  if (vocab.length === 0) return '';
+  return [
+    'Abgleich mit bereits vorhandenen Zutaten in der Sammlung (existingIngredients):',
+    'Prüfe für jede bereinigte Zutat, ob sie inhaltlich EXAKT dasselbe Produkt wie ein Eintrag in der folgenden Liste ist (z. B. "rote Spitzpaprika" <-> "Spitzpaprika, rot", "rote Paprika" <-> "Paprika, rot", "stückige Tomaten" <-> "Tomaten, stückig", "Frühlingszwiebeln" <-> "Lauchzwiebeln", "Weizenmehl" <-> "Mehl").',
+    'Falls ja, übernimm EXAKT die Schreibweise aus der Liste (bevorzugt im Format "Zutat, Zusatz"), damit dieselbe Zutat konsistent benannt wird.',
+    'WICHTIG: Übernimm NIEMALS einen vorhandenen Namen, wenn es sich um ein anderes Produkt handelt (z. B. Kokosmilch != Milch, Knoblauchpulver != Knoblauch, Paprikapulver != Paprika, Roggenmehl != Mehl, Tomatenmark != Tomaten, Puderzucker != Zucker, Vanillezucker != Zucker, Spitzpaprika != Chili, Paprika, rot != Paprika, gelb).',
+    `Vorhandene Zutaten: ${JSON.stringify(vocab)}`,
+  ].join(' ');
+}
 
 export interface SubstituteSuggestion {
   name: string;
@@ -171,10 +187,14 @@ export class AiService {
   async parseRecipeFromHtml(
     htmlText: string,
     signal?: AbortSignal,
+    options?: { existingIngredients?: string[] },
   ): Promise<ParsedRecipeShape> {
     this.throwIfAborted(signal);
     const client = this.assertConfigured();
     const snippet = htmlText.slice(0, 18000);
+    const vocabPrompt = buildExistingIngredientsPrompt(
+      options?.existingIngredients,
+    );
 
     try {
       const requestOptions = signal ? { signal } : undefined;
@@ -196,9 +216,12 @@ export class AiService {
                 '- description: Maximal 1–2 sehr kurze, sachliche Sätze zu Charakter/Kernzutaten des Gerichts (oder null) – keine Blog-Einleitungen, Werbung, Kochanfänger-Hinweise oder Eigenlob.',
                 '- Behalte Original-Maßeinheiten (z. B. cups, tbsp, oz, g, ml, EL, TL) unverändert bei, damit der Backend-Converter sie umrechnen kann.',
                 INGREDIENT_CLEANING_RULES_PROMPT,
+                vocabPrompt,
                 '- Ordne jeder Zutat nach Möglichkeit eine passende stepNumber (1..n) zu.',
                 'Antworte ausschließlich mit einem validen JSON-Objekt im Schema: {"isRecipe": true, "title": string, "description": string|null, "servings": number, "prepTimeMinutes": number|null, "cookTimeMinutes": number|null, "ingredients": [{"name": string, "normalizedName": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}], "instructions": [{"stepNumber": number, "text": string}]}.',
-              ].join(' '),
+              ]
+                .filter(Boolean)
+                .join(' '),
             },
             {
               role: 'user',
@@ -222,10 +245,16 @@ export class AiService {
     title: string,
     description: string,
     signal?: AbortSignal,
-    options?: { requireExplicitInstructions?: boolean },
+    options?: {
+      requireExplicitInstructions?: boolean;
+      existingIngredients?: string[];
+    },
   ): Promise<ParsedRecipeShape> {
     this.throwIfAborted(signal);
     const client = this.assertConfigured();
+    const vocabPrompt = buildExistingIngredientsPrompt(
+      options?.existingIngredients,
+    );
 
     const strictInstructionRule = options?.requireExplicitInstructions
       ? 'WICHTIG: Enthält der Text nur eine Zutatenliste und/oder allgemeine Teaser-Sätze (wie „die Zubereitung ist super einfach“) OHNE echte, konkrete Koch-/Zubereitungsschritte, erfinde NIEMALS fehlende Schritte – antworte dann strikt mit {"isRecipe": false, "reason": "Keine konkreten Zubereitungsschritte im Text"}.'
@@ -254,6 +283,7 @@ export class AiService {
                 '- description: Maximal 1–2 sehr kurze, sachliche Sätze zu Charakter/Kernzutaten (oder null) – keine Social-Floskeln oder Call-to-Actions.',
                 '- Behalte Mengenangaben und Maßeinheiten präzise bei (inkl. US-Einheiten wie cups, tbsp, tsp, oz, °F) und ordne jeder Zutat eine stepNumber (1..n) zu.',
                 INGREDIENT_CLEANING_RULES_PROMPT,
+                vocabPrompt,
                 'Schema: {"isRecipe": true, "title": string, "description": string|null, "servings": number, "prepTimeMinutes": number|null, "cookTimeMinutes": number|null, "ingredients": [{"name": string, "normalizedName": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}], "instructions": [{"stepNumber": number, "text": string}]}.',
               ]
                 .filter(Boolean)
@@ -283,6 +313,7 @@ export class AiService {
       contextText?: string;
       signal?: AbortSignal;
       detail?: 'auto' | 'low' | 'high';
+      existingIngredients?: string[];
     },
   ): Promise<ParsedRecipeShape> {
     const signal = options?.signal;
@@ -293,6 +324,9 @@ export class AiService {
     }
 
     const client = this.assertConfigured();
+    const vocabPrompt = buildExistingIngredientsPrompt(
+      options?.existingIngredients,
+    );
 
     const effectiveDetail =
       options?.detail ?? (images.length > 6 ? 'low' : undefined);
@@ -349,8 +383,11 @@ export class AiService {
                 '- description: Maximal 1–2 sehr kurze, sachliche Sätze zu Charakter/Kernzutaten (oder null) – keine Werbung oder Blog-Floskeln.',
                 '- Behalte Original-Einheiten (auch cups/oz/°F) bei und ordne jeder Zutat nach Möglichkeit eine stepNumber (1..n) zu.',
                 INGREDIENT_CLEANING_RULES_PROMPT,
+                vocabPrompt,
                 'Antworte ausschließlich mit einem validen JSON-Objekt im Schema: {"isRecipe": true, "title": string, "description": string|null, "servings": number, "prepTimeMinutes": number|null, "cookTimeMinutes": number|null, "ingredients": [{"name": string, "normalizedName": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}], "instructions": [{"stepNumber": number, "text": string}]}.',
-              ].join(' '),
+              ]
+                .filter(Boolean)
+                .join(' '),
             },
             {
               role: 'user',
@@ -378,17 +415,59 @@ export class AiService {
     return this.parseRecipeFromImages([{ buffer, mimeType }], { signal });
   }
 
+  private parseEnrichedItems(rawItems: unknown): EnrichedImportedRecipe['items'] {
+    if (!Array.isArray(rawItems)) return [];
+    return rawItems
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as Record<string, unknown>).name === 'string' &&
+          ((item as Record<string, unknown>).name as string).trim().length > 0,
+      )
+      .map((item) => {
+        const entry: EnrichedImportedRecipe['items'][number] = {
+          name: (item.name as string).trim(),
+          stepNumber:
+            typeof item.stepNumber === 'number' &&
+            Number.isInteger(item.stepNumber)
+              ? item.stepNumber
+              : null,
+        };
+        if (typeof item.index === 'number' && Number.isInteger(item.index)) {
+          entry.index = item.index;
+        }
+        if (item.amount !== undefined) {
+          entry.amount =
+            typeof item.amount === 'number' && Number.isFinite(item.amount)
+              ? item.amount
+              : null;
+        }
+        if (item.unit !== undefined) {
+          entry.unit =
+            typeof item.unit === 'string' && item.unit.trim().length > 0
+              ? item.unit.trim()
+              : null;
+        }
+        return entry;
+      });
+  }
+
   async enrichImportedRecipe(
     input: {
       title: string;
       description: string | null;
       ingredients: Array<{ name: string; amount: number | null; unit: string | null }>;
       instructions: Array<{ stepNumber: number; text: string }>;
+      existingIngredients?: string[];
     },
     signal?: AbortSignal,
   ): Promise<EnrichedImportedRecipe> {
     this.throwIfAborted(signal);
     const client = this.assertConfigured();
+    const vocabPrompt = buildExistingIngredientsPrompt(
+      input.existingIngredients,
+    );
 
     try {
       const payload = {
@@ -417,8 +496,11 @@ export class AiService {
                 '2. description: Kürze auf maximal 1–2 sehr kurze, sachliche Sätze zum Gericht selbst (oder null, falls der Originaltext nur aus Werbung/SEO/Floskeln besteht).',
                 '3. items: Gib für jede Eingabe-Zutat (per exakt beibehaltenem "index") bereinigt {index, name, amount, unit, stepNumber} zurück und ordne die passende stepNumber (1..n oder null) aus den Zubereitungsschritten zu.',
                 INGREDIENT_CLEANING_RULES_PROMPT,
+                vocabPrompt,
                 'Antworte ausschließlich mit JSON: {"title": string, "description": string|null, "items": [{"index": number, "name": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}]}.',
-              ].join(' '),
+              ]
+                .filter(Boolean)
+                .join(' '),
             },
             {
               role: 'user',
@@ -432,51 +514,8 @@ export class AiService {
       const parsed = this.extractJsonObject<{
         title?: string;
         description?: string | null;
-        items?: Array<{
-          index?: unknown;
-          name?: unknown;
-          amount?: unknown;
-          unit?: unknown;
-          stepNumber?: unknown;
-        }>;
+        items?: unknown;
       }>(response.choices[0]?.message?.content);
-
-      const items: EnrichedImportedRecipe['items'] = Array.isArray(parsed.items)
-        ? parsed.items
-            .filter(
-              (item): item is Record<string, unknown> =>
-                Boolean(item) &&
-                typeof item === 'object' &&
-                typeof item.name === 'string' &&
-                item.name.trim().length > 0,
-            )
-            .map((item) => {
-              const entry: EnrichedImportedRecipe['items'][number] = {
-                name: (item.name as string).trim(),
-                stepNumber:
-                  typeof item.stepNumber === 'number' &&
-                  Number.isInteger(item.stepNumber)
-                    ? item.stepNumber
-                    : null,
-              };
-              if (typeof item.index === 'number' && Number.isInteger(item.index)) {
-                entry.index = item.index;
-              }
-              if (item.amount !== undefined) {
-                entry.amount =
-                  typeof item.amount === 'number' && Number.isFinite(item.amount)
-                    ? item.amount
-                    : null;
-              }
-              if (item.unit !== undefined) {
-                entry.unit =
-                  typeof item.unit === 'string' && item.unit.trim().length > 0
-                    ? item.unit.trim()
-                    : null;
-              }
-              return entry;
-            })
-        : [];
 
       return {
         title: typeof parsed.title === 'string' ? parsed.title : undefined,
@@ -484,8 +523,72 @@ export class AiService {
           parsed.description === null || typeof parsed.description === 'string'
             ? parsed.description
             : undefined,
-        items,
+        items: this.parseEnrichedItems(parsed.items),
       };
+    } catch (err) {
+      this.handleOpenAiError(err, signal);
+    }
+  }
+
+  async cleanExistingRecipeIngredients(
+    input: {
+      title: string;
+      ingredients: Array<{ name: string; amount: number | null; unit: string | null }>;
+      instructions: Array<{ stepNumber: number; text: string }>;
+      existingIngredients?: string[];
+    },
+    signal?: AbortSignal,
+  ): Promise<EnrichedImportedRecipe['items']> {
+    this.throwIfAborted(signal);
+    const client = this.assertConfigured();
+    const vocabPrompt = buildExistingIngredientsPrompt(
+      input.existingIngredients,
+    );
+
+    try {
+      const payload = {
+        title: input.title,
+        ingredients: input.ingredients.map((ing, index) => ({
+          index,
+          name: ing.name,
+          amount: ing.amount,
+          unit: ing.unit,
+        })),
+        instructions: input.instructions,
+      };
+      const requestOptions = signal ? { signal } : undefined;
+      const response = await client.chat.completions.create(
+        {
+          model: this.getModel(),
+          response_format: { type: 'json_object' },
+          temperature: 0.1,
+          messages: [
+            {
+              role: 'system',
+              content: [
+                'Bereinige ausschließlich die Zutatenliste eines bestehenden Rezepts nach denselben Regeln wie beim Neu-Import:',
+                '- Gib für JEDE Eingabe-Zutat (mit exakt demselben "index") {index, name, amount, unit, stepNumber} zurück.',
+                '- Ordne nach Möglichkeit eine passende stepNumber (1..n oder null) aus den Zubereitungsschritten zu.',
+                INGREDIENT_CLEANING_RULES_PROMPT,
+                vocabPrompt,
+                'Antworte ausschließlich mit JSON: {"items": [{"index": number, "name": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}]}.',
+              ]
+                .filter(Boolean)
+                .join(' '),
+            },
+            {
+              role: 'user',
+              content: JSON.stringify(payload),
+            },
+          ],
+        },
+        requestOptions,
+      );
+
+      const parsed = this.extractJsonObject<{ items?: unknown }>(
+        response.choices[0]?.message?.content,
+      );
+      return this.parseEnrichedItems(parsed.items);
     } catch (err) {
       this.handleOpenAiError(err, signal);
     }

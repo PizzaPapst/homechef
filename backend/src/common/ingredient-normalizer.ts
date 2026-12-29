@@ -37,18 +37,34 @@ const EXACT_ALIAS_MAP: Record<string, string> = {
   cherrytomaten: 'tomate',
   'passierte tomaten': 'passierte tomate',
   'passierte tomate': 'passierte tomate',
+  'tomaten passiert': 'passierte tomate',
+  'tomaten passierte': 'passierte tomate',
+  'tomate passiert': 'passierte tomate',
   'gehackte tomaten': 'gehackte tomate',
   'gehackte tomate': 'gehackte tomate',
+  'tomaten gehackt': 'gehackte tomate',
+  'tomaten gehackte': 'gehackte tomate',
   'stückige tomaten': 'gehackte tomate',
   'stueckige tomaten': 'gehackte tomate',
   'stückige tomate': 'gehackte tomate',
   'stueckige tomate': 'gehackte tomate',
+  'tomaten stückig': 'gehackte tomate',
+  'tomaten stueckig': 'gehackte tomate',
+  'tomaten stückige': 'gehackte tomate',
+  'tomaten stueckige': 'gehackte tomate',
   dosentomaten: 'gehackte tomate',
   dosentomate: 'gehackte tomate',
   'geschälte tomaten': 'geschaelte tomate',
   'geschaelte tomaten': 'geschaelte tomate',
   'geschälte tomate': 'geschaelte tomate',
   'geschaelte tomate': 'geschaelte tomate',
+  'tomaten geschält': 'geschaelte tomate',
+  'tomaten geschaelt': 'geschaelte tomate',
+  'tomaten geschälte': 'geschaelte tomate',
+  'tomaten geschaelte': 'geschaelte tomate',
+  'getrocknete tomaten': 'getrocknete tomate',
+  'tomaten getrocknet': 'getrocknete tomate',
+  'tomaten getrocknete': 'getrocknete tomate',
   zwiebeln: 'zwiebel',
   zwiebel: 'zwiebel',
   speisezwiebeln: 'zwiebel',
@@ -71,6 +87,8 @@ const EXACT_ALIAS_MAP: Record<string, string> = {
   knoblauchgranulat: 'knoblauchgranulat',
   'rote linsen': 'rote linse',
   'rote linse': 'rote linse',
+  'linsen rot': 'rote linse',
+  'linsen rote': 'rote linse',
   linsen: 'linse',
   linse: 'linse',
   kokosmilch: 'kokosmilch',
@@ -272,6 +290,23 @@ function isPreparationClause(segment: string): boolean {
   );
 }
 
+const PRODUCT_CHANGING_TOMATO_SUFFIXES = new Set([
+  'gehackt',
+  'gehackte',
+  'stückig',
+  'stueckig',
+  'stückige',
+  'stueckige',
+  'passiert',
+  'passierte',
+  'geschält',
+  'geschaelt',
+  'geschälte',
+  'geschaelte',
+  'getrocknet',
+  'getrocknete',
+]);
+
 export function stripPreparationSuffixes(raw: string): string {
   if (!raw || typeof raw !== 'string') return '';
   const parts = raw
@@ -281,7 +316,19 @@ export function stripPreparationSuffixes(raw: string): string {
   if (parts.length <= 1) {
     return raw.trim();
   }
-  while (parts.length > 1 && isPreparationClause(parts[parts.length - 1])) {
+  while (parts.length > 1) {
+    const last = parts[parts.length - 1];
+    const baseLower = parts.slice(0, -1).join(', ').toLowerCase().trim();
+    const lastLower = last.toLowerCase().replace(/[.!?]/g, '').trim();
+    if (
+      (baseLower === 'tomate' || baseLower === 'tomaten') &&
+      PRODUCT_CHANGING_TOMATO_SUFFIXES.has(lastLower)
+    ) {
+      break;
+    }
+    if (!isPreparationClause(last)) {
+      break;
+    }
     parts.pop();
   }
   return parts.join(', ');
@@ -295,9 +342,12 @@ export function foldGermanUmlauts(text: string): string {
     .replace(/ß/g, 'ss');
 }
 
+const USAGE_OR_DEMAND_SUFFIX_RE =
+  /(?:,\s*|\s+)(?:nach\s+(?:bedarf|geschmack|belieben|wahl)|zum\s+(?:arbeiten|bestäuben|bestaeuben|bestreuen|ausrollen|einfetten|dekorieren|garnieren|braten|anbraten|backen|frittieren|wenden|panieren|servieren|abschmecken|verfeinern)|zur\s+(?:dekoration|garnitur|verfeinerung)|f(?:ü|ue)r\s+(?:die\s+form|das\s+blech|den\s+teig|die\s+arbeitsfl(?:ä|ae)che|die\s+pfanne|den\s+belag))\s*$/gi;
+
 export function cleanIngredientName(raw: string): string {
   if (!raw) return '';
-  return raw
+  let result = raw
     .replace(/\(([^)]*)\)/g, (match, inner) => {
       const lower = inner.toLowerCase().trim();
       if (lower === 'e' || lower === 'n' || lower === 's' || lower === 'en') {
@@ -323,6 +373,13 @@ export function cleanIngredientName(raw: string): string {
     .replace(/\s+([,;])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+
+  let prev = '';
+  while (result !== prev) {
+    prev = result;
+    result = result.replace(USAGE_OR_DEMAND_SUFFIX_RE, '').replace(/,\s*$/, '').trim();
+  }
+  return result;
 }
 
 export function normalizeIngredientName(rawName: string): string {

@@ -126,7 +126,13 @@ export class ImportService {
     }
 
     // Live-URL-Extraktion (niemals stillschweigend mocken!)
-    const scraped = await this.scraperService.scrapeFromUrl(effectiveUrl, signal);
+    const existingIngredients = await this.loadExistingIngredients();
+    const scraped =
+      existingIngredients.length > 0
+        ? await this.scraperService.scrapeFromUrl(effectiveUrl, signal, {
+            existingIngredients,
+          })
+        : await this.scraperService.scrapeFromUrl(effectiveUrl, signal);
     const converted = convertRecipeUnits(
       scraped.ingredients,
       scraped.instructions,
@@ -239,12 +245,15 @@ export class ImportService {
     }
 
     // Echte OpenAI Vision-Extraktion (1..8 Bilder -> ein Rezept; wirft 503 wenn OPENAI_API_KEY fehlt)
+    const existingIngredients = await this.loadExistingIngredients();
     const parsed = await this.aiService.parseRecipeFromImages(
       files.map((file) => ({
         buffer: file.buffer,
         mimeType: file.mimetype,
       })),
-      { signal },
+      existingIngredients.length > 0
+        ? { signal, existingIngredients }
+        : { signal },
     );
 
     const raw = this.scraperService.mapAiShapeToScraped(
@@ -296,6 +305,18 @@ export class ImportService {
       appliedUnitSystem: converted.appliedUnitSystem,
       convertedFromOriginal: converted.convertedFromOriginal,
     };
+  }
+
+  private async loadExistingIngredients(): Promise<string[]> {
+    if (typeof this.recipesService?.getDistinctIngredientNames !== 'function') {
+      return [];
+    }
+    try {
+      const names = await this.recipesService.getDistinctIngredientNames(250);
+      return Array.isArray(names) ? names : [];
+    } catch {
+      return [];
+    }
   }
 
   private async resolveTargetUnitSystem(

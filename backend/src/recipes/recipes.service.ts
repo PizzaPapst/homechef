@@ -75,6 +75,28 @@ export class RecipesService {
     );
   }
 
+  async getDistinctIngredientNames(limit = 250): Promise<string[]> {
+    const grouped = await this.prisma.ingredient.groupBy({
+      by: ['name'],
+      _count: { name: true },
+      orderBy: [{ _count: { name: 'desc' } }, { name: 'asc' }],
+      take: Math.max(limit * 2, limit),
+    });
+
+    const result: string[] = [];
+    const seen = new Set<string>();
+    for (const row of grouped) {
+      const trimmed = typeof row.name === 'string' ? row.name.trim() : '';
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(trimmed);
+      if (result.length >= limit) break;
+    }
+    return result;
+  }
+
   async findDuplicateBySourceUrl(
     rawUrl: string,
   ): Promise<{ id: number; title: string } | null> {

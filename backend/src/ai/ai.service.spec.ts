@@ -557,5 +557,79 @@ describe('AiService', () => {
         expect(systemMsg).toMatch(/stückige Tomaten/i);
       }
     });
+
+    it('passes existingIngredients vocabulary to enrichImportedRecipe and cleanExistingRecipeIngredients (Ticket V4-07)', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      mockCreate
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  title: 'Paprikapfanne',
+                  description: 'Kurz.',
+                  items: [
+                    {
+                      index: 0,
+                      name: 'Spitzpaprika, rot',
+                      amount: 2,
+                      unit: 'Stk.',
+                      stepNumber: 1,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  items: [
+                    {
+                      index: 0,
+                      name: 'Spitzpaprika, rot',
+                      amount: 2,
+                      unit: 'Stk.',
+                      stepNumber: 1,
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        });
+
+      const existingIngredients = ['Spitzpaprika, rot', 'Mehl', 'Kokosmilch'];
+
+      const enriched = await service.enrichImportedRecipe({
+        title: 'Paprikapfanne',
+        description: null,
+        ingredients: [{ name: 'rote Spitzpaprika', amount: 2, unit: 'Stk.' }],
+        instructions: [{ stepNumber: 1, text: 'Paprika schneiden.' }],
+        existingIngredients,
+      });
+
+      const cleanedOnly = await service.cleanExistingRecipeIngredients({
+        title: 'Paprikapfanne',
+        ingredients: [{ name: 'rote Spitzpaprika', amount: 2, unit: 'Stk.' }],
+        instructions: [{ stepNumber: 1, text: 'Paprika schneiden.' }],
+        existingIngredients,
+      });
+
+      expect(enriched.items[0].name).toBe('Spitzpaprika, rot');
+      expect(cleanedOnly[0].name).toBe('Spitzpaprika, rot');
+
+      for (const call of mockCreate.mock.calls) {
+        const systemMsg = String(call[0].messages[0].content);
+        expect(systemMsg).toContain('Spitzpaprika, rot');
+        expect(systemMsg).toContain('Paprika, rot');
+        expect(systemMsg).toContain('nach Bedarf');
+        expect(systemMsg).toMatch(/Kokosmilch != Milch/i);
+        expect(systemMsg).toMatch(/JSON/);
+      }
+    });
   });
 });

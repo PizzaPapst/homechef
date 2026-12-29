@@ -164,4 +164,31 @@ describe('ingredient-normalizer (K8)', () => {
     expect(cleanIngredientName('2 Stück(e) Zwiebeln')).toBe('2 Stück Zwiebeln');
     expect(cleanIngredientName('1 Dose(n) Mais')).toBe('1 Dose Mais');
   });
+
+  it('supports "Zutat, Zusatz" canonical form while preserving product-changing tomato variants and stripping demand/usage clauses', () => {
+    expect(stripPreparationSuffixes('Paprika, rot')).toBe('Paprika, rot');
+    expect(stripPreparationSuffixes('Paprika, gelb')).toBe('Paprika, gelb');
+    expect(stripPreparationSuffixes('Spitzpaprika, rot')).toBe('Spitzpaprika, rot');
+    expect(stripPreparationSuffixes('Tomaten, stückig')).toBe('Tomaten, stückig');
+    expect(stripPreparationSuffixes('Tomaten, passiert')).toBe('Tomaten, passiert');
+    expect(stripPreparationSuffixes('Tomaten, gehackt')).toBe('Tomaten, gehackt');
+    expect(stripPreparationSuffixes('Tomaten, geschält')).toBe('Tomaten, geschält');
+    expect(stripPreparationSuffixes('Tomaten, getrocknet')).toBe('Tomaten, getrocknet');
+
+    expect(normalizeIngredientName('Tomaten, stückig')).toBe('gehackte tomate');
+    expect(normalizeIngredientName('Tomaten, gehackt')).toBe('gehackte tomate');
+    expect(normalizeIngredientName('Tomaten, passiert')).toBe('passierte tomate');
+    expect(normalizeIngredientName('Tomaten, geschält')).toBe('geschaelte tomate');
+    expect(normalizeIngredientName('Tomaten, getrocknet')).toBe('getrocknete tomate');
+    expect(normalizeIngredientName('Linsen, rot')).toBe('rote linse');
+    expect(normalizeIngredientName('Paprika, rot')).toBe('paprika rot');
+    expect(normalizeIngredientName('Gouda, gerieben')).toBe('gouda');
+
+    expect(cleanIngredientName('Salz, nach Bedarf')).toBe('Salz');
+    expect(cleanIngredientName('Pfeffer nach Geschmack')).toBe('Pfeffer');
+    expect(cleanIngredientName('Mehl, zum Arbeiten')).toBe('Mehl');
+    expect(cleanIngredientName('Puderzucker, zum Bestäuben')).toBe('Puderzucker');
+    expect(cleanIngredientName('Butter, für die Form')).toBe('Butter');
+    expect(cleanIngredientName('Paprika, rot')).toBe('Paprika, rot');
+  });
 });
