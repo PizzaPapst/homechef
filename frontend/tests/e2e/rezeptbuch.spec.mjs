@@ -734,6 +734,8 @@ test.describe.serial('Rezeptbuch Prototyp — Gate 1 E2E (390x844)', () => {
   }) => {
     await page.goto('/');
     await page.getByRole('link', { name: /Cremige Tomaten-Pasta/i }).click();
+    await expect(page).toHaveURL(/\/rezept\/\d+/);
+    await expect(page.getByRole('heading', { name: 'Cremige Tomaten-Pasta' })).toBeVisible();
 
     const originalHeading = await page.locator('h1').innerText();
     const originalIngredientsText = await page.locator('section[aria-label="Zutaten"]').innerText();
@@ -878,11 +880,14 @@ test.describe.serial('Rezeptbuch Prototyp — Gate 1 E2E (390x844)', () => {
     // Check off FifoTest 9 again + remove it cleanly via delete API or check Bring! export ignores checked items
     await grid.getByRole('button', { name: /FifoTest 9\b/ }).click();
 
-    const bringLink = page.getByRole('link', { name: /Zu Bring! hinzufügen/i });
-    await expect(bringLink).toBeVisible();
-    const href = await bringLink.getAttribute('href');
-    expect(href).toContain('https://api.getbring.com/rest/bringrecipes/deeplink?url=');
-    expect(decodeURIComponent(href)).toContain('/api/shopping/bring-export');
+    const bringButton = page.getByRole('button', { name: /Zu Bring! hinzufügen/i });
+    await expect(bringButton).toBeVisible();
+    const deeplink = await bringButton.getAttribute('data-bring-deeplink');
+    expect(deeplink).toContain('https://api.getbring.com/rest/bringrecipes/deeplink?url=');
+    expect(deeplink).toContain('source=web');
+    expect(deeplink).toContain('baseQuantity=1');
+    expect(deeplink).toContain('requestedQuantity=1');
+    expect(decodeURIComponent(deeplink)).toContain('/api/shopping/bring-export');
 
     const bringRes = await request.get('/api/shopping/bring-export');
     expect(bringRes.status()).toBe(200);
@@ -891,6 +896,12 @@ test.describe.serial('Rezeptbuch Prototyp — Gate 1 E2E (390x844)', () => {
     expect(jsonLdMatch).not.toBeNull();
     const jsonLd = JSON.parse(jsonLdMatch[1]);
     expect(jsonLd['@type']).toBe('Recipe');
+    expect(jsonLd.author).toBeTruthy();
+    expect(jsonLd.name).toBeTruthy();
+    expect(jsonLd.image).toBeTruthy();
+    expect(jsonLd.recipeYield).toBe('1');
+    expect(Array.isArray(jsonLd.recipeInstructions)).toBe(true);
+    expect(jsonLd.recipeInstructions.length).toBeGreaterThan(0);
     expect(jsonLd.recipeIngredient).toEqual(
       expect.arrayContaining(['550 g Kartoffeln', '400 g stückige Tomaten', 'Sauerteigbrot']),
     );
@@ -1582,7 +1593,7 @@ test.describe.serial('Rezeptbuch Prototyp — Gate 1 E2E (390x844)', () => {
     const getSearchParams = () => new URL(page.url()).searchParams;
     const assertFilteredStateActive = async () => {
       const cards = page.locator('section[aria-label="Rezeptsammlung"] a[href^="/rezept/"]');
-      await expect(page).toHaveURL(/\/\?/);
+      await expect(page).toHaveURL(/[?&]q=Pasta/);
       expect(getSearchParams().getAll('zutat')).toEqual(['Tomaten', 'Zwiebel']);
       expect(getSearchParams().get('q')).toBe('Pasta');
       expect(getSearchParams().get('sort')).toBe('duration');
@@ -1682,6 +1693,332 @@ test.describe.serial('Rezeptbuch Prototyp — Gate 1 E2E (390x844)', () => {
     await page.getByRole('button', { name: 'Sortierung wählen' }).click();
     await page.getByRole('radio', { name: /Alphabetisch \(A–Z\)/i }).click();
     expect(new URL(page.url()).search).toBe('');
+  });
+
+  test('V4 Ticket 01: Zutat fehlt? Skeletons, lange Ratio ohne Horizontal-Overflow & stabile Sheet-Höhe', async ({
+    page,
+    request,
+  }) => {
+    const createRes = await request.post('/api/recipes', {
+      data: {
+        title: 'Backpulver-Rührkuchen',
+        servings: 4,
+        prepTimeMinutes: 10,
+        cookTimeMinutes: 30,
+        ingredients: [
+          { name: 'Backpulver', amount: 1, unit: 'Pck.', stepNumber: 1, orderIndex: 0 },
+          { name: 'Mehl', amount: 250, unit: 'g', stepNumber: 1, orderIndex: 1 },
+          { name: 'Eier', amount: 3, unit: 'Stk.', stepNumber: 1, orderIndex: 2 },
+        ],
+        instructions: [{ stepNumber: 1, text: 'Alle Zutaten verrühren und backen.' }],
+      },
+    });
+    expect(createRes.ok()).toBeTruthy();
+    const created = await createRes.json();
+
+    const longRatio =
+      'ca. 1 TL Natron + 1 TL Zitronensaft oder Apfelessig pro 1 TL Backpulver (sofort verarbeiten!)';
+    expect(longRatio.length).toBeGreaterThan(90);
+
+    await page.route('**/api/substitutes', async (route) => {
+      const payload = route.request().postDataJSON();
+      await new Promise((r) => setTimeout(r, 450));
+      if (payload?.ingredient === 'Backpulver') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            substitutes: [
+              {
+                name: 'Natron + Säure',
+                ratio: longRatio,
+                hint: 'Sofort nach dem Verrühren in den vorgeheizten Backofen schieben.',
+              },
+              {
+                name: 'Hirschhornsalz',
+                ratio: '1:1',
+                hint: 'Eher für flaches Gebäck wie Kekse geeignet.',
+              },
+              {
+                name: 'Weinsteinbackpulver',
+                ratio: '1:1',
+                hint: 'Direkt als gleichwertiger Ersatz verwendbar.',
+              },
+            ],
+          }),
+        });
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          substitutes: [
+            { name: 'Dinkelmehl Type 630', ratio: '1:1', hint: 'Gleiche Menge verwenden.' },
+            { name: 'Weizenvollkornmehl', ratio: '1:1', hint: 'Etwas mehr Flüssigkeit zugeben.' },
+            { name: 'Hafermehl', ratio: '1:1', hint: 'Für milden Geschmack.' },
+          ],
+        }),
+      });
+    });
+
+    await page.goto(`/rezept/${created.id}`);
+    await page.getByRole('button', { name: /Zutat fehlt\? Ersatz finden/i }).click();
+
+    const subDialog = page.getByRole('dialog', { name: 'Zutat fehlt?' });
+    await expect(subDialog).toBeVisible();
+
+    const loadingStatus = subDialog.locator('[aria-busy="true"][aria-label="Suche passende Alternativen…"]');
+    await expect(loadingStatus).toBeVisible();
+    await expect(loadingStatus.locator('> div')).toHaveCount(3);
+
+    const footerBtn = subDialog.getByRole('button', { name: 'Ersatzzutat wählen' });
+    const loadingDialogBox = await subDialog.boundingBox();
+    const loadingFooterBox = await footerBtn.boundingBox();
+    expect(loadingDialogBox).not.toBeNull();
+    expect(loadingFooterBox).not.toBeNull();
+
+    const longRatioCard = subDialog.getByRole('button', { name: /Natron \+ Säure/i });
+    await expect(longRatioCard).toBeVisible();
+    await expect(loadingStatus).toHaveCount(0);
+    await expect(subDialog.getByText(longRatio)).toBeVisible();
+
+    const loadedDialogBox = await subDialog.boundingBox();
+    const loadedFooterBox = await footerBtn.boundingBox();
+    expect(Math.abs(loadedDialogBox.height - loadingDialogBox.height)).toBeLessThanOrEqual(4);
+    expect(Math.abs(loadedFooterBox.y - loadingFooterBox.y)).toBeLessThanOrEqual(4);
+
+    // No horizontal overflow on BottomSheet scroll container, card, or document
+    const overflowInfo = await subDialog.evaluate((dialogEl) => {
+      const scrollContainer = dialogEl.querySelector('div.overflow-y-auto.overflow-x-hidden');
+      const cardBtn = Array.from(dialogEl.querySelectorAll('button')).find((b) =>
+        (b.textContent || '').includes('Natron + Säure'),
+      );
+      return {
+        scrollContainerOk: scrollContainer
+          ? scrollContainer.scrollWidth <= scrollContainer.clientWidth
+          : false,
+        cardOk: cardBtn ? cardBtn.scrollWidth <= cardBtn.clientWidth : false,
+        docOk: document.documentElement.scrollWidth <= window.innerWidth + 2,
+      };
+    });
+    expect(overflowInfo).toEqual({ scrollContainerOk: true, cardOk: true, docOk: true });
+
+    // Switching ingredients keeps sheet height / footer stable across loading -> loaded
+    await subDialog.getByRole('button', { name: 'Mehl', exact: true }).click();
+    await expect(loadingStatus).toBeVisible();
+    await expect(loadingStatus.locator('> div')).toHaveCount(3);
+    const switchLoadingBox = await subDialog.boundingBox();
+    const switchLoadingFooter = await footerBtn.boundingBox();
+    expect(Math.abs(switchLoadingBox.height - loadedDialogBox.height)).toBeLessThanOrEqual(4);
+
+    await expect(subDialog.getByRole('button', { name: /Dinkelmehl Type 630/i })).toBeVisible();
+    const switchLoadedBox = await subDialog.boundingBox();
+    const switchLoadedFooter = await footerBtn.boundingBox();
+    expect(Math.abs(switchLoadedBox.height - switchLoadingBox.height)).toBeLessThanOrEqual(4);
+    expect(Math.abs(switchLoadedFooter.y - switchLoadingFooter.y)).toBeLessThanOrEqual(4);
+  });
+
+  test('V4 Ticket 03, 04 & 05: Schnelle Suche (Entkopplung), Pantry-Sheet feste Höhe + sticky Suche & Scroll-Reset', async ({
+    page,
+    request,
+  }) => {
+    // Seed 10 extra recipes (16 total) with 6-7 unique ingredients each (~65+ unique ingredients)
+    // so Pantry "Kombinierbar" overflows the 85vh sheet body and Collection page is comfortably scrollable
+    const extraRecipes = [
+      { title: 'Apfelstrudel', ings: ['Apfel', 'Zimt', 'Rosinen', 'Vanilleschote', 'Puderzucker', 'Strudelteig', 'Mandeln'] },
+      { title: 'Bananenbrot', ings: ['Banane', 'Walnüsse', 'Ahornsirup', 'Natron', 'Muskatnuss', 'Leinsamen'] },
+      { title: 'Dinkelbrot', ings: ['Dinkelmehl', 'Sauerteig', 'Kümmel', 'Koriander', 'Fenchelsamen', 'Meersalz'] },
+      { title: 'Erdbeerkuchen', ings: ['Erdbeeren', 'Mascarpone', 'Gelatine', 'Biskuitboden', 'Limette', 'Minze'] },
+      { title: 'Kartoffelsuppe', ings: ['Sellerie', 'Porree', 'Lauch', 'Majoran', 'Lorbeerblatt', 'Muskatblüte'] },
+      { title: 'Gemüselasagne', ings: ['Aubergine', 'Ricotta', 'Mozzarella', 'Basilikum', 'Oregano', 'Thymian'] },
+      { title: 'Minestrone', ings: ['Zucchini', 'Staudensellerie', 'Weiße Bohnen', 'Wirsing', 'Rosmarin', 'Salbei'] },
+      { title: 'Pizzateig', ings: ['Frischhefe', 'Hartweizengrieß', 'Backmalz', 'Pizzamehl', 'Meersalzflocken', 'Peperoni'] },
+      { title: 'Zucchinipuffer', ings: ['Petersilie', 'Dill', 'Schnittlauch', 'Fetakäse', 'Paniermehl', 'Schmand'] },
+      { title: 'Kürbisrisotto', ings: ['Hokkaidokürbis', 'Risottoreis', 'Weißwein', 'Schalotte', 'Kürbiskerne', 'Kürbiskernöl'] },
+    ];
+    for (const item of extraRecipes) {
+      const res = await request.post('/api/recipes', {
+        data: {
+          title: item.title,
+          servings: 2,
+          prepTimeMinutes: 10,
+          cookTimeMinutes: 20,
+          ingredients: item.ings.map((name, orderIndex) => ({
+            name,
+            amount: 100,
+            unit: 'g',
+            stepNumber: 1,
+            orderIndex,
+          })),
+          instructions: [{ stepNumber: 1, text: 'Zubereiten.' }],
+        },
+      });
+      expect(res.ok()).toBeTruthy();
+    }
+
+    await page.goto('/');
+    const cards = page.locator('section[aria-label="Rezeptsammlung"] a[href^="/rezept/"]');
+    await expect(cards).toHaveCount(16);
+
+    // Ticket 04: "Was hast du da?" sheet maintains fixed height (<= 2 px) and sticky search stays visible on scroll
+    await page.getByRole('button', { name: 'Was hast du da? Zutaten auswählen' }).click();
+    const pantryDialog = page.getByRole('dialog', { name: 'Was hast du da?' });
+    await expect(pantryDialog).toBeVisible();
+
+    const sheetSearch = pantryDialog.getByRole('searchbox', { name: 'Zutat suchen' });
+    const baseHeight = (await pantryDialog.boundingBox()).height;
+
+    await sheetSearch.fill('Milch');
+    await expect(pantryDialog.getByRole('button', { name: /^Milch\b/i })).toBeVisible();
+    const milchHeight = (await pantryDialog.boundingBox()).height;
+    expect(Math.abs(milchHeight - baseHeight)).toBeLessThanOrEqual(2);
+
+    await sheetSearch.fill('zzzzzz');
+    await expect(pantryDialog.getByText('Keine weiteren Zutaten gefunden.')).toBeVisible();
+    const emptyHeight = (await pantryDialog.boundingBox()).height;
+    expect(Math.abs(emptyHeight - baseHeight)).toBeLessThanOrEqual(2);
+
+    await pantryDialog.getByRole('button', { name: 'Zutatensuche zurücksetzen' }).click();
+    const searchBoxBeforeScroll = await sheetSearch.boundingBox();
+    const scrolled = await pantryDialog.evaluate((dialogEl) => {
+      const scrollBody = dialogEl.querySelector('div.flex-1.min-h-0.overflow-y-auto');
+      if (!scrollBody) return false;
+      scrollBody.scrollTop = 250;
+      return scrollBody.scrollTop > 0;
+    });
+    expect(scrolled).toBe(true);
+    await expect(sheetSearch).toBeInViewport();
+    const searchBoxAfterScroll = await sheetSearch.boundingBox();
+    expect(Math.abs(searchBoxAfterScroll.y - searchBoxBeforeScroll.y)).toBeLessThanOrEqual(1);
+
+    await pantryDialog.getByRole('button', { name: 'Zutatenauswahl schließen' }).click();
+    await expect(pantryDialog).toBeHidden();
+
+    // Ticket 03: Rapid pressSequentially loses 0 chars, updates ?q= after debounce, and immediate card click preserves ?q= on back
+    const searchInput = page.getByRole('searchbox', { name: /Nach Gericht oder Zutaten suchen/i });
+    await searchInput.click();
+    await searchInput.pressSequentially('Linsencurry', { delay: 0 });
+    await expect(searchInput).toHaveValue('Linsencurry');
+    await expect(page).toHaveURL(/\?q=Linsencurry/);
+    await expect(cards).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'Rotes Linsencurry' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Suche zurücksetzen' }).click();
+    await expect(cards).toHaveCount(16);
+
+    // Immediate click after rapid typing (before 275ms debounce completes)
+    await searchInput.click();
+    await searchInput.pressSequentially('Pasta', { delay: 0 });
+    await expect(searchInput).toHaveValue('Pasta');
+    await page.getByRole('link', { name: /Cremige Tomaten-Pasta/i }).click();
+    await expect(page).toHaveURL(/\/rezept\/\d+/);
+
+    await page.getByRole('button', { name: 'Zurück zur Sammlung' }).click();
+    await expect(page).toHaveURL(/\?q=Pasta/);
+    await expect(searchInput).toHaveValue('Pasta');
+    await expect(page.getByRole('heading', { name: 'Cremige Tomaten-Pasta' })).toBeVisible();
+
+    await page.getByRole('link', { name: /Cremige Tomaten-Pasta/i }).click();
+    await expect(page).toHaveURL(/\/rezept\/\d+/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\?q=Pasta/);
+    await expect(searchInput).toHaveValue('Pasta');
+
+    await page.getByRole('button', { name: 'Suche zurücksetzen' }).click();
+    await expect(cards).toHaveCount(16);
+
+    // Ticket 05: Pure query-param change on / preserves scrollY; navigating to /rezept/:id resets scrollY to 0
+    await page.evaluate(() => window.scrollTo(0, 600));
+    await expect
+      .poll(async () => page.evaluate(() => window.scrollY))
+      .toBeGreaterThan(300);
+
+    await page.getByRole('button', { name: 'Sortierung wählen' }).evaluate((el) => el.click());
+    await page.getByRole('radio', { name: /Dauer \(schnellste zuerst\)/i }).click();
+    await expect(page).toHaveURL(/\?sort=duration/);
+    await page.waitForTimeout(150);
+    const scrollAfterSort = await page.evaluate(() => window.scrollY);
+    expect(scrollAfterSort).toBeGreaterThan(300);
+
+    await cards.last().click();
+    await expect(page).toHaveURL(/\/rezept\/\d+/);
+    await expect(page.getByRole('button', { name: 'Zurück zur Sammlung' })).toBeInViewport();
+    await expect(page.locator('img').first()).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('V4 Ticket 06: Bring!-Export Fehlerbehandlung (leere Liste, lokale URL, Public-Origin 2s-Fallback)', async ({
+    page,
+    context,
+  }) => {
+    await page.goto('/einkauf');
+    const bringButton = page.getByRole('button', { name: /Zu Bring! hinzufügen/i });
+    await expect(bringButton).toBeVisible();
+
+    // 1. Empty list notice
+    await bringButton.click();
+    const emptyAlert = page.getByRole('alert');
+    await expect(emptyAlert).toBeVisible();
+    await expect(emptyAlert).toContainText('Deine Einkaufsliste ist leer');
+    await expect(emptyAlert.getByRole('button', { name: 'Als Text kopieren' })).toHaveCount(0);
+    await emptyAlert.getByRole('button', { name: 'Bring!-Hinweis schließen' }).click();
+    await expect(emptyAlert).toHaveCount(0);
+
+    // Add 1 item
+    await page.getByLabel('Neuer Einkaufsartikel').fill('Hafermilch');
+    await page.getByRole('button', { name: 'Hinzufügen', exact: true }).click();
+    await expect(page.locator('[aria-label="Offene Einkaufsartikel"]').getByRole('button', { name: /Hafermilch/ })).toBeVisible();
+
+    // 2. Local origin notice + working "Als Text kopieren" fallback button
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await page.evaluate(() => {
+      window.__copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (txt) => {
+            window.__copiedText = txt;
+          },
+        },
+      });
+    });
+
+    await bringButton.click();
+    const localAlert = page.getByRole('alert');
+    await expect(localAlert).toBeVisible();
+    await expect(localAlert).toContainText('Bring! kann lokale Adressen nicht abrufen');
+    const fallbackCopyBtn = localAlert.getByRole('button', { name: 'Als Text kopieren' });
+    await expect(fallbackCopyBtn).toBeVisible();
+    await fallbackCopyBtn.click();
+    await expect(page.getByText('Als Text kopiert!')).toBeVisible();
+    expect(await page.evaluate(() => window.__copiedText)).toContain('Hafermilch');
+    await localAlert.getByRole('button', { name: 'Bring!-Hinweis schließen' }).click();
+
+    // 3. Public-origin 2 s fallback banner (stub window.open returning null so document.hidden remains false)
+    await page.evaluate(() => {
+      window.__REZEPTBUCH_ORIGIN_OVERRIDE__ = 'https://rezeptbuch.example.com';
+      window.__openedBringUrls = [];
+      window.open = (url) => {
+        window.__openedBringUrls.push(url);
+        return null;
+      };
+    });
+
+    await bringButton.click();
+    const openedUrls = await page.evaluate(() => window.__openedBringUrls);
+    expect(openedUrls).toHaveLength(1);
+    expect(openedUrls[0]).toContain('https://api.getbring.com/rest/bringrecipes/deeplink?url=');
+    expect(openedUrls[0]).toContain('source=web');
+    expect(openedUrls[0]).toContain('baseQuantity=1');
+    expect(openedUrls[0]).toContain('requestedQuantity=1');
+    expect(decodeURIComponent(openedUrls[0])).toContain('https://rezeptbuch.example.com/api/shopping/bring-export');
+
+    const timeoutAlert = page.getByRole('alert');
+    await expect(timeoutAlert).toBeVisible({ timeout: 5000 });
+    await expect(timeoutAlert).toContainText('Die Bring!-App wurde auf diesem Gerät nicht gefunden');
+    await expect(timeoutAlert.getByRole('button', { name: 'Als Text kopieren' })).toBeVisible();
   });
 
   if (SCREENSHOT_DIR) {

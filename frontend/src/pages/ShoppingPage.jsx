@@ -10,7 +10,22 @@ import {
   removeRecipeFromShopping,
   updateShoppingItem,
 } from '../api/client.js';
-import { formatShoppingListAsText } from '../utils/shoppingExport.js';
+import {
+  buildBringDeeplink,
+  formatShoppingListAsText,
+  isPubliclyReachableOrigin,
+} from '../utils/shoppingExport.js';
+
+function getEffectiveOrigin() {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.__REZEPTBUCH_ORIGIN_OVERRIDE__ === 'string' &&
+    window.__REZEPTBUCH_ORIGIN_OVERRIDE__.trim()
+  ) {
+    return window.__REZEPTBUCH_ORIGIN_OVERRIDE__.trim().replace(/\/+$/, '');
+  }
+  return window.location.origin;
+}
 
 const LONG_PRESS_MS = 450;
 const MOVE_CANCEL_PX = 8;
@@ -35,6 +50,8 @@ export default function ShoppingPage() {
 
   // Export feedback
   const [copyFeedback, setCopyFeedback] = useState('');
+  const [bringNotice, setBringNotice] = useState(null);
+  const bringHandoffCleanupRef = useRef(null);
 
   // Long-press pointer tracking
   const longPressRef = useRef({
@@ -73,13 +90,21 @@ export default function ShoppingPage() {
     return () => clearInterval(interval);
   }, [loadItems]);
 
+  const clearBringHandoff = useCallback(() => {
+    if (bringHandoffCleanupRef.current) {
+      bringHandoffCleanupRef.current();
+      bringHandoffCleanupRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       if (longPressRef.current.timer) {
         clearTimeout(longPressRef.current.timer);
       }
+      clearBringHandoff();
     };
-  }, []);
+  }, [clearBringHandoff]);
 
   const handleAddItem = async (e) => {
     e.preventDefault();
@@ -254,10 +279,80 @@ export default function ShoppingPage() {
     setTimeout(() => setCopyFeedback(''), 2500);
   };
 
-  const bringExportUrl = `${window.location.origin}/api/shopping/bring-export`;
-  const bringDeeplink = `https://api.getbring.com/rest/bringrecipes/deeplink?url=${encodeURIComponent(
-    bringExportUrl
-  )}`;
+  const effectiveOrigin = getEffectiveOrigin();
+  const bringExportUrl = `${effectiveOrigin}/api/shopping/bring-export`;
+  const bringDeeplink = buildBringDeeplink(bringExportUrl);
+
+  const handleBringExport = () => {
+    clearBringHandoff();
+    setBringNotice(null);
+
+    if (items.length === 0) {
+      setBringNotice({
+        message: 'Deine Einkaufsliste ist leer – füge zuerst Artikel hinzu.',
+        showCopyFallback: false,
+      });
+      return;
+    }
+
+    const currentOrigin = getEffectiveOrigin();
+    if (!isPubliclyReachableOrigin(currentOrigin)) {
+      setBringNotice({
+        message:
+          'Bring! kann lokale Adressen nicht abrufen. Nutze stattdessen ‚Als Text kopieren‘.',
+        showCopyFallback: true,
+      });
+      return;
+    }
+
+    const targetDeeplink = buildBringDeeplink(`${currentOrigin}/api/shopping/bring-export`);
+    let settled = false;
+    let timerId = null;
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      clearBringHandoff();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        settle();
+      }
+    };
+
+    const handlePageHide = () => {
+      settle();
+    };
+
+    bringHandoffCleanupRef.current = cleanup;
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    timerId = setTimeout(() => {
+      if (settled) return;
+      const stillVisible = !document.hidden;
+      settle();
+      if (stillVisible) {
+        setBringNotice({
+          message:
+            'Die Bring!-App wurde auf diesem Gerät nicht gefunden oder konnte nicht geöffnet werden. Installiere Bring! oder nutze ‚Als Text kopieren‘.',
+          showCopyFallback: true,
+        });
+      }
+    }, 2000);
+
+    window.open(targetDeeplink, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <Layout showBottomNav>
@@ -424,15 +519,43 @@ export default function ShoppingPage() {
 
         {/* Export-Leiste (146:394) */}
         <section aria-label="Einkaufsliste exportieren" className="pt-2 space-y-2">
-          <a
-            href={bringDeeplink}
-            target="_blank"
-            rel="noopener noreferrer"
+          {bringNotice && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-[12px] bg-danger-soft border border-danger/20 text-sm text-ink space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <p className="leading-snug text-danger">{bringNotice.message}</p>
+                <button
+                  type="button"
+                  onClick={() => setBringNotice(null)}
+                  aria-label="Bring!-Hinweis schließen"
+                  className="shrink-0 w-7 h-7 -mt-1 -mr-1 rounded-[8px] text-ink-secondary hover:text-ink hover:bg-card/60 inline-flex items-center justify-center transition-colors duration-150"
+                >
+                  <X className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </div>
+              {bringNotice.showCopyFallback && (
+                <button
+                  type="button"
+                  onClick={handleCopyText}
+                  className="w-full h-10 px-3 rounded-[8px] border border-hairline-strong bg-card text-xs font-medium text-ink hover:bg-raised/60 active:scale-[0.98] inline-flex items-center justify-center gap-1.5 transition-[background-color,transform] duration-150"
+                >
+                  <Copy className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.5} aria-hidden="true" />
+                  <span>Als Text kopieren</span>
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleBringExport}
+            data-bring-deeplink={bringDeeplink}
             className="w-full h-12 px-4 rounded-[10px] bg-accent text-card text-sm font-medium hover:bg-accent-hover active:scale-[0.98] inline-flex items-center justify-center gap-2 transition-[background-color,transform] duration-150"
           >
             <span>Zu Bring! hinzufügen</span>
             <ExternalLink className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-          </a>
+          </button>
           <button
             type="button"
             onClick={handleCopyText}

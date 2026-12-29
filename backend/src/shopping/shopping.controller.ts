@@ -10,7 +10,9 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Req,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { AddFromRecipeDto } from './dto/add-from-recipe.dto';
 import { AddShoppingItemDto } from './dto/add-shopping-item.dto';
 import { RemoveRecipeShoppingDto } from './dto/remove-recipe-shopping.dto';
@@ -28,8 +30,8 @@ export class ShoppingController {
 
   @Get('bring-export')
   @Header('Content-Type', 'text/html; charset=utf-8')
-  bringExport() {
-    return this.shoppingService.buildBringExportHtml();
+  bringExport(@Req() req: Request) {
+    return this.shoppingService.buildBringExportHtml(req);
   }
 
   @Post('from-recipe')

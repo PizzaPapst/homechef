@@ -446,4 +446,116 @@ describe('AiService', () => {
       }
     });
   });
+
+  describe('Überarbeitung V4 — Tickets 01 & 02 prompts and schemas', () => {
+    it('instructs compact ratio (<= ~25 chars) and detailed hints in getSubstitutes prompt (Ticket 01)', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      mockCreate.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                substitutes: [
+                  {
+                    name: 'Natron + Zitronensaft',
+                    ratio: '0,5 TL pro TL',
+                    hint: '0,5 TL Natron mit 1 TL Zitronensaft pro TL Backpulver mischen.',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+
+      const res = await service.getSubstitutes('Backpulver', 'Muffins', 'sweet');
+      expect(res).toHaveLength(1);
+      const systemMsg = String(mockCreate.mock.calls[0][0].messages[0].content);
+      expect(systemMsg).toMatch(/JSON/i);
+      expect(systemMsg).toMatch(/kurz und kompakt/i);
+      expect(systemMsg).toMatch(/25\s*Zeichen/i);
+      expect(systemMsg).toMatch(/hint/i);
+    });
+
+    it('sends indexed ingredients and parses { index, name, amount, unit, stepNumber } in enrichImportedRecipe (Ticket 02)', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      mockCreate.mockResolvedValueOnce({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: 'Taco-Pfanne',
+                description: 'Schnelle Pfanne mit Bohnen und Lauch.',
+                items: [
+                  { index: 0, name: 'Lauch', amount: 1, unit: 'Stange', stepNumber: 1 },
+                  { index: 1, name: 'Kidneybohnen', amount: 400, unit: 'g', stepNumber: 2 },
+                ],
+              }),
+            },
+          },
+        ],
+      });
+
+      const enriched = await service.enrichImportedRecipe({
+        title: 'Taco-Pfanne Rezept',
+        description: 'Lecker',
+        ingredients: [
+          { name: 'REWE Regional Lauch', amount: 1, unit: 'Stange' },
+          { name: 'Kidneybohnen (ca. 400 g)', amount: 1, unit: 'Dose' },
+        ],
+        instructions: [
+          { stepNumber: 1, text: 'Lauch anbraten.' },
+          { stepNumber: 2, text: 'Bohnen zugeben.' },
+        ],
+      });
+
+      const payload = mockCreate.mock.calls[0][0];
+      const systemMsg = String(payload.messages[0].content);
+      const userJson = JSON.parse(payload.messages[1].content);
+
+      expect(systemMsg).toMatch(/REWE Regional/i);
+      expect(systemMsg).toMatch(/stückige Tomaten/i);
+      expect(userJson.ingredients).toEqual([
+        { index: 0, name: 'REWE Regional Lauch', amount: 1, unit: 'Stange' },
+        { index: 1, name: 'Kidneybohnen (ca. 400 g)', amount: 1, unit: 'Dose' },
+      ]);
+      expect(enriched.items).toEqual([
+        { index: 0, name: 'Lauch', amount: 1, unit: 'Stange', stepNumber: 1 },
+        { index: 1, name: 'Kidneybohnen', amount: 400, unit: 'g', stepNumber: 2 },
+      ]);
+    });
+
+    it('includes ingredient-cleaning rules in parseRecipeFromHtml, parseRecipeFromSocialMedia and parseRecipeFromImages prompts (Ticket 02)', async () => {
+      process.env.OPENAI_API_KEY = 'test-key';
+      const validRecipeJson = JSON.stringify({
+        isRecipe: true,
+        title: 'Lauchsuppe',
+        description: null,
+        servings: 2,
+        prepTimeMinutes: 10,
+        cookTimeMinutes: 20,
+        ingredients: [{ name: 'Lauch', amount: 1, unit: 'Stange', stepNumber: 1 }],
+        instructions: [{ stepNumber: 1, text: 'Lauch schneiden.' }],
+      });
+
+      mockCreate
+        .mockResolvedValueOnce({ choices: [{ message: { content: validRecipeJson } }] })
+        .mockResolvedValueOnce({ choices: [{ message: { content: validRecipeJson } }] })
+        .mockResolvedValueOnce({ choices: [{ message: { content: validRecipeJson } }] });
+
+      await service.parseRecipeFromHtml('<html>1 Stange REWE Regional Lauch</html>');
+      await service.parseRecipeFromSocialMedia('Lauchsuppe', '1 Stange Lauch kochen.');
+      await service.parseRecipeFromImages([
+        { buffer: Buffer.from('img'), mimeType: 'image/png' },
+      ]);
+
+      expect(mockCreate).toHaveBeenCalledTimes(3);
+      for (const call of mockCreate.mock.calls) {
+        const systemMsg = String(call[0].messages[0].content);
+        expect(systemMsg).toMatch(/REWE Regional/i);
+        expect(systemMsg).toMatch(/EDEKA Bio/i);
+        expect(systemMsg).toMatch(/stückige Tomaten/i);
+      }
+    });
+  });
 });

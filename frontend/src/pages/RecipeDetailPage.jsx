@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -200,6 +200,10 @@ export default function RecipeDetailPage() {
       active = false;
     };
   }, [id]);
+
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [id, loading]);
 
   useEffect(() => {
     resizeAllTextareas();
@@ -1479,6 +1483,7 @@ export default function RecipeDetailPage() {
         onClose={() => setSubSheetOpen(false)}
         title="Zutat fehlt?"
         closeLabel="Ersatz-Auswahl schließen"
+        panelClassName="h-[70vh] supports-[height:100dvh]:h-[70dvh] max-h-[85vh] supports-[height:100dvh]:max-h-[85dvh]"
         footer={
           <button
             type="button"
@@ -1515,10 +1520,10 @@ export default function RecipeDetailPage() {
             })}
           </div>
 
-          <div className="border-t border-hairline pt-4 space-y-3">
+          <div className="border-t border-hairline pt-4 space-y-3 min-h-[290px] min-w-0">
             {currentSubIng && (
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium text-ink">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <h3 className="text-sm font-medium text-ink min-w-0 break-words">
                   Ersatz für {currentSubIng.name}
                 </h3>
                 {activeSubstitutes[subIngKey] && (
@@ -1538,9 +1543,25 @@ export default function RecipeDetailPage() {
             )}
 
             {currentSubEntry?.loading && (
-              <div className="py-6 flex items-center justify-center gap-2 text-xs text-ink-muted">
-                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} aria-hidden="true" />
-                <span>Suche passende Alternativen…</span>
+              <div
+                className="space-y-2.5"
+                aria-busy="true"
+                aria-label="Suche passende Alternativen…"
+              >
+                {[0, 1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    aria-hidden="true"
+                    className="w-full p-3.5 rounded-[12px] bg-card border border-hairline-strong animate-pulse space-y-2"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="h-4 w-32 rounded-[4px] bg-raised" />
+                      <div className="h-3.5 w-14 rounded-[4px] bg-raised" />
+                    </div>
+                    <div className="h-3 w-full rounded-[4px] bg-raised" />
+                    <div className="h-3 w-3/4 rounded-[4px] bg-raised" />
+                  </div>
+                ))}
               </div>
             )}
 
@@ -1551,7 +1572,7 @@ export default function RecipeDetailPage() {
             )}
 
             {currentSubEntry?.data?.substitutes && (
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 min-w-0">
                 {currentSubEntry.data.substitutes.map((item, sIdx) => {
                   const isPicked = selectedSubOption?.name === item.name;
                   const ratioLabel =
@@ -1565,22 +1586,24 @@ export default function RecipeDetailPage() {
                       type="button"
                       onClick={() => setSelectedSubOption(item)}
                       aria-pressed={isPicked}
-                      className={`w-full text-left p-3.5 rounded-[12px] transition-colors duration-150 ${
+                      className={`w-full overflow-hidden min-w-0 text-left p-3.5 rounded-[12px] transition-colors duration-150 ${
                         isPicked
                           ? 'bg-success-soft border-[1.5px] border-accent'
                           : 'bg-card border border-hairline-strong hover:bg-paper'
                       }`}
                     >
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-sm font-medium text-ink">{item.name}</span>
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 min-w-0">
+                        <span className="text-sm font-medium text-ink min-w-0 break-words">
+                          {item.name}
+                        </span>
                         {ratioLabel && (
-                          <span className="text-xs font-medium text-accent tabular-nums shrink-0">
+                          <span className="text-xs font-medium text-accent tabular-nums max-w-full break-words leading-snug text-right">
                             {ratioLabel}
                           </span>
                         )}
                       </div>
                       {item.hint && (
-                        <p className="text-xs text-ink-secondary mt-1 leading-relaxed">
+                        <p className="text-xs text-ink-secondary mt-1 leading-relaxed break-words">
                           {item.hint}
                         </p>
                       )}

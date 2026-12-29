@@ -754,4 +754,195 @@ describe('ScraperService (Tickets 03, 05, 06, 12, 14)', () => {
       expect(mockedAxios.post).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('Ingredient cleaning & index-based AI enrichment (Überarbeitung V4 Ticket 02)', () => {
+    it('deterministically parses REWE Regional, kl. Dose/n and Stange without OpenAI', async () => {
+      (aiServiceMock.isConfigured as jest.Mock).mockReturnValue(false);
+
+      const html = `
+        <html>
+          <head>
+            <script type="application/ld+json">
+              {
+                "@type": "Recipe",
+                "name": "Gemüse-Taco-Pfanne",
+                "recipeIngredient": [
+                  "1 Stange REWE Regional Lauch",
+                  "1 kl. Dose/n Kidneybohnen (ca. 400 g)",
+                  "400 g REWE Regional Kartoffeln (vorwiegend festkochend)"
+                ],
+                "recipeInstructions": [
+                  "Gemüse schneiden und anbraten."
+                ]
+              }
+            </script>
+          </head>
+          <body></body>
+        </html>
+      `;
+      mockedAxios.get.mockResolvedValueOnce({ data: html } as any);
+
+      const res = await scraper.scrapeFromUrl('https://www.rewe.de/rezepte/taco-pfanne/');
+      expect(aiServiceMock.enrichImportedRecipe).not.toHaveBeenCalled();
+
+      expect(res.ingredients[0]).toMatchObject({
+        amount: 1,
+        unit: 'Stange',
+        name: 'Lauch',
+        normalizedName: 'lauch',
+      });
+      expect(res.ingredients[1]).toMatchObject({
+        amount: 1,
+        unit: 'Dose',
+        name: 'Kidneybohnen (ca. 400 g)',
+        normalizedName: 'kidneybohne',
+      });
+      expect(res.ingredients[2]).toMatchObject({
+        amount: 400,
+        unit: 'g',
+        name: 'Kartoffeln (vorwiegend festkochend)',
+        normalizedName: 'kartoffel',
+      });
+    });
+
+    it('maps AI enrichment by explicit index, updates amount/unit/name, recomputes deterministic normalizedName, and preserves product-changing terms', async () => {
+      (aiServiceMock.isConfigured as jest.Mock).mockReturnValue(true);
+      (aiServiceMock.enrichImportedRecipe as jest.Mock).mockResolvedValueOnce({
+        title: 'Bunte Taco-Pfanne',
+        description: 'Herzhaftes Pfannengericht mit Bohnen.',
+        items: [
+          { index: 0, name: 'Lauch', amount: 1, unit: 'Stange', stepNumber: 1 },
+          { index: 1, name: 'Stückige Tomaten', amount: 400, unit: 'g', stepNumber: 2 },
+          { index: 2, name: 'Kartoffeln', amount: 400, unit: 'g', stepNumber: 1 },
+          { index: 3, name: 'Kokosmilch', amount: 200, unit: 'ml', stepNumber: 2 },
+          { index: 4, name: 'Knoblauchpulver', amount: 1, unit: 'TL', stepNumber: 2 },
+          { index: 5, name: 'Roggenmehl', amount: 100, unit: 'g', stepNumber: 3 },
+          { index: 6, name: 'Geriebener Gouda', amount: 150, unit: 'g', stepNumber: 3 },
+        ],
+      });
+
+      const html = `
+        <html>
+          <head>
+            <script type="application/ld+json">
+              {
+                "@type": "Recipe",
+                "name": "Bunte Taco-Pfanne Rezept",
+                "recipeIngredient": [
+                  "1 Stange REWE Regional Lauch",
+                  "1 kl. Dose/n Tomaten, stückige (ca. 400 g)",
+                  "400 g REWE Regional Kartoffeln (vorwiegend festkochend)",
+                  "200 ml Kokosmilch",
+                  "1 TL Knoblauchpulver",
+                  "100 g Roggenmehl",
+                  "150 g Gouda, geriebener"
+                ],
+                "recipeInstructions": [
+                  "Lauch und Kartoffeln anbraten.",
+                  "Tomaten, Kokosmilch und Knoblauchpulver zugeben.",
+                  "Mit Mehl binden und Gouda überbacken."
+                ]
+              }
+            </script>
+          </head>
+          <body></body>
+        </html>
+      `;
+      mockedAxios.get.mockResolvedValueOnce({ data: html } as any);
+
+      const res = await scraper.scrapeFromUrl('https://www.rewe.de/rezepte/bunte-taco-pfanne/');
+      expect(res.title).toBe('Bunte Taco-Pfanne');
+
+      expect(res.ingredients[0]).toMatchObject({
+        name: 'Lauch',
+        amount: 1,
+        unit: 'Stange',
+        normalizedName: 'lauch',
+        stepNumber: 1,
+      });
+      expect(res.ingredients[1]).toMatchObject({
+        name: 'Stückige Tomaten',
+        amount: 400,
+        unit: 'g',
+        normalizedName: 'gehackte tomate',
+        stepNumber: 2,
+      });
+      expect(res.ingredients[2]).toMatchObject({
+        name: 'Kartoffeln',
+        amount: 400,
+        unit: 'g',
+        normalizedName: 'kartoffel',
+        stepNumber: 1,
+      });
+      expect(res.ingredients[3]).toMatchObject({
+        name: 'Kokosmilch',
+        normalizedName: 'kokosmilch',
+      });
+      expect(res.ingredients[4]).toMatchObject({
+        name: 'Knoblauchpulver',
+        normalizedName: 'knoblauchpulver',
+      });
+      expect(res.ingredients[5]).toMatchObject({
+        name: 'Roggenmehl',
+        normalizedName: 'roggenmehl',
+      });
+      expect(res.ingredients[6]).toMatchObject({
+        name: 'Geriebener Gouda',
+        normalizedName: 'gouda',
+        stepNumber: 3,
+      });
+    });
+
+    it('does not fall back to positional match when explicit indices are used and an index is omitted, and enforces sanity guards', async () => {
+      (aiServiceMock.isConfigured as jest.Mock).mockReturnValue(true);
+      (aiServiceMock.enrichImportedRecipe as jest.Mock).mockResolvedValueOnce({
+        title: 'Testgericht',
+        description: null,
+        items: [
+          { index: 1, name: '   ', amount: -5, unit: 'Stangen', stepNumber: 2 },
+        ],
+      });
+
+      const html = `
+        <html>
+          <head>
+            <script type="application/ld+json">
+              {
+                "@type": "Recipe",
+                "name": "Testgericht",
+                "recipeIngredient": [
+                  "200 g Möhren",
+                  "1 Stange Lauch"
+                ],
+                "recipeInstructions": [
+                  "Möhren schneiden.",
+                  "Lauch schneiden."
+                ]
+              }
+            </script>
+          </head>
+          <body></body>
+        </html>
+      `;
+      mockedAxios.get.mockResolvedValueOnce({ data: html } as any);
+
+      const res = await scraper.scrapeFromUrl('https://example.com/test');
+      // Index 0 was omitted in AI items with explicit indices -> must NOT pick item[0] (which is index 1)
+      expect(res.ingredients[0]).toMatchObject({
+        name: 'Möhren',
+        amount: 200,
+        unit: 'g',
+        normalizedName: 'karotte',
+        stepNumber: null,
+      });
+      // Index 1 had blank name and negative amount -> keeps original name and amount, normalizes unit & keeps stepNumber
+      expect(res.ingredients[1]).toMatchObject({
+        name: 'Lauch',
+        amount: 1,
+        unit: 'Stange',
+        normalizedName: 'lauch',
+        stepNumber: 2,
+      });
+    });
+  });
 });

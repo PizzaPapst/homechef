@@ -366,8 +366,32 @@ function foldGermanUmlauts(value) {
     .replace(/ß/g, 'ss');
 }
 
+const NORMALIZED_NAME_CACHE_LIMIT = 2000;
+const EXACT_WORD_REGEX_CACHE_LIMIT = 1000;
+const SEARCH_TERM_CACHE_LIMIT = 1000;
+
+const normalizedNameCache = new Map();
+const exactWordRegexCache = new Map();
+const searchTermCache = new Map();
+const recipeTargetsCache = new WeakMap();
+
+function setBoundedCache(cache, key, value, maxSize) {
+  if (cache.size >= maxSize) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, value);
+}
+
 export function normalizeIngredientName(raw) {
   if (!raw || typeof raw !== 'string') return '';
+
+  const cached = normalizedNameCache.get(raw);
+  if (cached !== undefined) {
+    return cached;
+  }
 
   const withoutPrep = stripPreparationSuffixes(raw);
   let cleaned = withoutPrep
@@ -379,11 +403,16 @@ export function normalizeIngredientName(raw) {
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!cleaned) return '';
+  if (!cleaned) {
+    setBoundedCache(normalizedNameCache, raw, '', NORMALIZED_NAME_CACHE_LIMIT);
+    return '';
+  }
 
   // Level 1a: Exact alias lookup before modifier stripping
   if (EXACT_ALIAS_MAP[cleaned]) {
-    return EXACT_ALIAS_MAP[cleaned];
+    const result = EXACT_ALIAS_MAP[cleaned];
+    setBoundedCache(normalizedNameCache, raw, result, NORMALIZED_NAME_CACHE_LIMIT);
+    return result;
   }
 
   // Level 1b: Strip leading state/size/quality adjectives
@@ -394,29 +423,32 @@ export function normalizeIngredientName(raw) {
   cleaned = tokens.join(' ').trim();
 
   if (EXACT_ALIAS_MAP[cleaned]) {
-    return EXACT_ALIAS_MAP[cleaned];
+    const result = EXACT_ALIAS_MAP[cleaned];
+    setBoundedCache(normalizedNameCache, raw, result, NORMALIZED_NAME_CACHE_LIMIT);
+    return result;
   }
 
   // Level 3: Umlaut folding + re-check alias map + safe German plural stripping
   const folded = foldGermanUmlauts(cleaned);
   if (EXACT_ALIAS_MAP[folded]) {
-    return EXACT_ALIAS_MAP[folded];
+    const result = EXACT_ALIAS_MAP[folded];
+    setBoundedCache(normalizedNameCache, raw, result, NORMALIZED_NAME_CACHE_LIMIT);
+    return result;
   }
 
+  let result = folded;
   if (folded.endsWith('eln') && folded.length > 4) {
-    return folded.slice(0, -1);
-  }
-  if (folded.endsWith('ten') && folded.length > 5) {
-    return folded.slice(0, -1);
-  }
-  if (folded.endsWith('nen') && folded.length > 5) {
-    return folded.slice(0, -1);
-  }
-  if (folded.endsWith('sen') && folded.length > 5) {
-    return folded.slice(0, -1);
+    result = folded.slice(0, -1);
+  } else if (folded.endsWith('ten') && folded.length > 5) {
+    result = folded.slice(0, -1);
+  } else if (folded.endsWith('nen') && folded.length > 5) {
+    result = folded.slice(0, -1);
+  } else if (folded.endsWith('sen') && folded.length > 5) {
+    result = folded.slice(0, -1);
   }
 
-  return folded;
+  setBoundedCache(normalizedNameCache, raw, result, NORMALIZED_NAME_CACHE_LIMIT);
+  return result;
 }
 
 export function splitComboIngredient(raw) {
@@ -453,13 +485,93 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const EXOTIC_CASE_RE = /[\u00b5\u0130\u0131\u017f\u212a\u0370-\u03ff]/;
+const WORD_TOKEN_ONLY_RE = /^[\p{L}\p{N}]+$/u;
+const WORD_BOUNDARY_SPLIT_RE = /[^\p{L}\p{N}]+/u;
+
 function matchesExactWord(target, token) {
   if (!target || !token) return false;
-  const pattern = new RegExp(
-    `(?:^|[^\\p{L}\\p{N}])${escapeRegExp(token)}(?:$|[^\\p{L}\\p{N}])`,
-    'iu',
-  );
+  const cacheKey = token.toLowerCase();
+  if (target.length < cacheKey.length) return false;
+  if (target === cacheKey) return true;
+  if (
+    !target.includes(cacheKey) &&
+    !EXOTIC_CASE_RE.test(target) &&
+    !EXOTIC_CASE_RE.test(cacheKey)
+  ) {
+    return false;
+  }
+
+  let pattern = exactWordRegexCache.get(cacheKey);
+  if (!pattern) {
+    pattern = new RegExp(
+      `(?:^|[^\\p{L}\\p{N}])${escapeRegExp(cacheKey)}(?:$|[^\\p{L}\\p{N}])`,
+      'iu',
+    );
+    setBoundedCache(
+      exactWordRegexCache,
+      cacheKey,
+      pattern,
+      EXACT_WORD_REGEX_CACHE_LIMIT,
+    );
+  }
   return pattern.test(target);
+}
+
+function getSearchTermsForTerm(tokenLower) {
+  let searchTerms = searchTermCache.get(tokenLower);
+  if (!searchTerms) {
+    const normalizedToken = normalizeIngredientName(tokenLower);
+    searchTerms = Array.from(
+      new Set([tokenLower, normalizedToken].filter((t) => t.length > 0)),
+    ).map((t) => ({
+      value: t,
+      isSingleWord: WORD_TOKEN_ONLY_RE.test(t) && !EXOTIC_CASE_RE.test(t),
+    }));
+    setBoundedCache(
+      searchTermCache,
+      tokenLower,
+      searchTerms,
+      SEARCH_TERM_CACHE_LIMIT,
+    );
+  }
+  return searchTerms;
+}
+
+function getRecipeIngredientTargets(ingredients) {
+  let entry = recipeTargetsCache.get(ingredients);
+  if (!entry) {
+    const targetsList = [];
+    const exactTargetSet = new Set();
+    const wordTokenSet = new Set();
+    let hasExoticCase = false;
+
+    for (const ing of ingredients) {
+      const ingName = (ing?.name || '').toLowerCase().trim();
+      const storedNorm = (ing?.normalizedName || '').toLowerCase().trim();
+      const computedNorm = normalizeIngredientName(ing?.name || '')
+        .toLowerCase()
+        .trim();
+      const targets = Array.from(
+        new Set([ingName, storedNorm, computedNorm].filter(Boolean)),
+      );
+      targetsList.push(targets);
+      for (const target of targets) {
+        exactTargetSet.add(target);
+        if (EXOTIC_CASE_RE.test(target)) {
+          hasExoticCase = true;
+        }
+        const words = target.split(WORD_BOUNDARY_SPLIT_RE);
+        for (const w of words) {
+          if (w) wordTokenSet.add(w);
+        }
+      }
+    }
+
+    entry = { targetsList, exactTargetSet, wordTokenSet, hasExoticCase };
+    recipeTargetsCache.set(ingredients, entry);
+  }
+  return entry;
 }
 
 export function recipeMatchesIngredientTerm(recipe, term) {
@@ -467,23 +579,20 @@ export function recipeMatchesIngredientTerm(recipe, term) {
   const tokenLower = term.toLowerCase().trim();
   if (!tokenLower) return false;
 
-  const normalizedToken = normalizeIngredientName(tokenLower);
-  const searchTerms = Array.from(
-    new Set([tokenLower, normalizedToken].filter((t) => t.length > 0)),
-  );
-
   const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
-  return ingredients.some((ing) => {
-    const ingName = (ing?.name || '').toLowerCase().trim();
-    const storedNorm = (ing?.normalizedName || '').toLowerCase().trim();
-    const computedNorm = normalizeIngredientName(ing?.name || '')
-      .toLowerCase()
-      .trim();
-    const targets = Array.from(
-      new Set([ingName, storedNorm, computedNorm].filter(Boolean)),
-    );
-    return searchTerms.some((t) =>
-      targets.some((target) => matchesExactWord(target, t)),
+  if (ingredients.length === 0) return false;
+
+  const searchTerms = getSearchTermsForTerm(tokenLower);
+  const { targetsList, exactTargetSet, wordTokenSet, hasExoticCase } =
+    getRecipeIngredientTargets(ingredients);
+
+  return searchTerms.some(({ value, isSingleWord }) => {
+    if (exactTargetSet.has(value)) return true;
+    if (!hasExoticCase && isSingleWord) {
+      return wordTokenSet.has(value);
+    }
+    return targetsList.some((targets) =>
+      targets.some((target) => matchesExactWord(target, value)),
     );
   });
 }

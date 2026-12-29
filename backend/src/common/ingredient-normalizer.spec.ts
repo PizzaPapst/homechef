@@ -1,4 +1,5 @@
 import {
+  cleanIngredientName,
   isPantryStapleMatch,
   normalizeIngredientName,
   splitComboIngredient,
@@ -130,5 +131,37 @@ describe('ingredient-normalizer (K8)', () => {
     expect(stripPreparationSuffixes('Zucker, Zimt')).toBe('Zucker, Zimt');
     expect(splitComboIngredient('Salz, Pfeffer')).toEqual(['Salz', 'Pfeffer']);
     expect(splitComboIngredient('Zucker, Zimt')).toEqual(['Zucker', 'Zimt']);
+  });
+
+  it('cleans supermarket brands, (e)/(n) artifacts and slash-plural packaging units during import (Ticket 02)', () => {
+    expect(cleanIngredientName('1 Stange REWE Regional Lauch')).toBe(
+      '1 Stange Lauch',
+    );
+    expect(
+      cleanIngredientName('400 g REWE Regional Kartoffeln (vorwiegend festkochend)'),
+    ).toBe('400 g Kartoffeln (vorwiegend festkochend)');
+    expect(cleanIngredientName('REWE Bio Kohlrabi')).toBe('Kohlrabi');
+    expect(cleanIngredientName('REWE Beste Wahl Schlagsahne')).toBe(
+      'Schlagsahne',
+    );
+    expect(cleanIngredientName('REWE Feine Welt Olivenöl')).toBe('Olivenöl');
+    expect(cleanIngredientName('EDEKA Bio Möhren')).toBe('Möhren');
+    expect(cleanIngredientName('500 g Gut & Günstig Quark')).toBe('500 g Quark');
+    expect(cleanIngredientName('250 g K-Classic Butter')).toBe('250 g Butter');
+    expect(cleanIngredientName('1 Packung ja! Sahne')).toBe('1 Packung Sahne');
+    expect(cleanIngredientName('1 Becher ja!, frisch')).toBe('1 Becher, frisch');
+    expect(cleanIngredientName('Soja! Sauce')).toBe('Soja! Sauce');
+
+    expect(cleanIngredientName('1 kl. Dose/n Kidneybohnen (ca. 400 g)')).toBe(
+      '1 Dose Kidneybohnen (ca. 400 g)',
+    );
+    expect(cleanIngredientName('2 Stange/n Lauch')).toBe('2 Stange Lauch');
+    expect(cleanIngredientName('3 Zweig/e Rosmarin')).toBe('3 Zweig Rosmarin');
+    expect(cleanIngredientName('2 Blatt/Blätter Lorbeer')).toBe(
+      '2 Blatt Lorbeer',
+    );
+    expect(cleanIngredientName('1 Glas/Gläser Pesto')).toBe('1 Glas Pesto');
+    expect(cleanIngredientName('2 Stück(e) Zwiebeln')).toBe('2 Stück Zwiebeln');
+    expect(cleanIngredientName('1 Dose(n) Mais')).toBe('1 Dose Mais');
   });
 });

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowUpDown,
   Check,
@@ -85,25 +85,83 @@ function sortRecipeList(list, sortMode) {
   );
 }
 
+const RecipeGrid = memo(function RecipeGrid({
+  recipes,
+  locationSearch,
+  cardRefs,
+  onCardClick,
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      {recipes.map((recipe) => {
+        const totalMinutes = getTotalMinutes(recipe);
+        return (
+          <Link
+            key={recipe.id}
+            ref={(el) => {
+              if (el) cardRefs.current[recipe.id] = el;
+              else delete cardRefs.current[recipe.id];
+            }}
+            to={`/rezept/${recipe.id}`}
+            state={{ from: `/${locationSearch}` }}
+            onClick={(e) => onCardClick(e, recipe.id)}
+            className="scroll-mt-4 group flex flex-col rounded-[14px] bg-card border border-hairline overflow-hidden shadow-card hover:border-hairline-strong active:scale-[0.98] transition-[border-color,transform] duration-150"
+          >
+            <div className="aspect-[4/3] w-full overflow-hidden bg-raised border-b border-hairline">
+              <RecipeImage
+                src={recipe.imageUrl}
+                alt={recipe.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="p-3 flex-1 flex flex-col justify-between gap-2 min-w-0">
+              <h2 className="font-editorial text-[16px] font-medium text-ink leading-[1.25] line-clamp-2">
+                {recipe.title}
+              </h2>
+              {totalMinutes !== null && (
+                <div className="flex items-center gap-1.5 text-xs text-ink-muted tabular-nums">
+                  <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                  <span>{totalMinutes} Min.</span>
+                </div>
+              )}
+            </div>
+          </Link>
+        );
+      })}
+    </div>
+  );
+});
+
 export default function CollectionPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
+  const navigate = useNavigate();
 
-  const query = useMemo(() => searchParams.get('q') ?? '', [searchParams]);
+  const urlQuery = searchParams.get('q') ?? '';
+  const [inputQuery, setInputQuery] = useState(urlQuery);
+  const lastSyncedQueryRef = useRef(urlQuery);
+  const inputQueryRef = useRef(inputQuery);
+  inputQueryRef.current = inputQuery;
+  const debounceTimerRef = useRef(null);
+
+  const rawIngredients = searchParams.getAll('zutat');
+  const ingredientsKey = rawIngredients
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join('\u0000');
 
   const selectedIngredients = useMemo(() => {
+    if (!ingredientsKey) return [];
     const seen = new Set();
     const result = [];
-    for (const item of searchParams.getAll('zutat')) {
-      const trimmed = item.trim();
-      if (!trimmed) continue;
-      const key = trimmed.toLowerCase();
+    for (const item of ingredientsKey.split('\u0000')) {
+      const key = item.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      result.push(trimmed);
+      result.push(item);
     }
     return result;
-  }, [searchParams]);
+  }, [ingredientsKey]);
 
   const sort = useMemo(() => {
     const rawSort = searchParams.get('sort');
@@ -198,18 +256,58 @@ export default function CollectionPage() {
   const programmaticJumpUntilRef = useRef(0);
   const justScrubbedRef = useRef(false);
   const scrollRafRef = useRef(null);
+  const hasFetchedAllRef = useRef(false);
 
-  // Load unfiltered collection + pantry staples once on mount
+  // Sync local inputQuery when URL query changes externally (e.g. Back navigation)
+  useEffect(() => {
+    if (urlQuery !== lastSyncedQueryRef.current) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      lastSyncedQueryRef.current = urlQuery;
+      setInputQuery(urlQuery);
+    }
+  }, [urlQuery]);
+
+  const flushQueryToUrl = useCallback(
+    (nextVal) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      lastSyncedQueryRef.current = nextVal;
+      updateQueryParam(nextVal);
+    },
+    [updateQueryParam],
+  );
+
+  // Debounce URL/API sync on input typing
+  useEffect(() => {
+    if (inputQuery === urlQuery) {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      return undefined;
+    }
+
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      flushQueryToUrl(inputQuery);
+    }, 275);
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [inputQuery, urlQuery, flushQueryToUrl]);
+
+  // Load pantry staples once on mount
   useEffect(() => {
     const controller = new AbortController();
-    fetchRecipes('', { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted && Array.isArray(data)) {
-          setAllRecipes(data);
-        }
-      })
-      .catch(() => {});
-
     fetchSettings()
       .then((settings) => {
         if (!controller.signal.aborted && Array.isArray(settings?.pantryStaples)) {
@@ -221,6 +319,25 @@ export default function CollectionPage() {
     return () => controller.abort();
   }, []);
 
+  // Load unfiltered collection in background only when mounted filtered or sheet opens without cached list
+  useEffect(() => {
+    const hasActiveFilters = Boolean(urlQuery.trim()) || selectedIngredients.length > 0;
+    if (hasFetchedAllRef.current || allRecipes.length > 0) return undefined;
+    if (!hasActiveFilters && !pantrySheetOpen) return undefined;
+
+    const controller = new AbortController();
+    fetchRecipes('', { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted && Array.isArray(data)) {
+          hasFetchedAllRef.current = true;
+          setAllRecipes(data);
+        }
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, [urlQuery, selectedIngredients, pantrySheetOpen, allRecipes.length]);
+
   const loadRecipes = useCallback(async (searchText, ingredients, signal) => {
     try {
       setError('');
@@ -229,6 +346,7 @@ export default function CollectionPage() {
         const list = Array.isArray(data) ? data : [];
         setRecipes(list);
         if (!searchText.trim() && (!ingredients || ingredients.length === 0)) {
+          hasFetchedAllRef.current = true;
           setAllRecipes(list);
         }
       }
@@ -245,25 +363,51 @@ export default function CollectionPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const delay = query.trim() ? 150 : 0;
-    const timer = setTimeout(() => {
-      loadRecipes(query, selectedIngredients, controller.signal);
-    }, delay);
+    loadRecipes(urlQuery, selectedIngredients, controller.signal);
 
     return () => {
-      clearTimeout(timer);
       controller.abort();
     };
-  }, [query, selectedIngredients, loadRecipes]);
+  }, [urlQuery, selectedIngredients, loadRecipes]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    loadRecipes(query, selectedIngredients);
+    flushQueryToUrl(inputQuery);
+    if (inputQuery === urlQuery) {
+      loadRecipes(inputQuery, selectedIngredients);
+    }
   };
+
+  const handleCardClick = useCallback(
+    (e, recipeId) => {
+      const pendingQuery = inputQueryRef.current;
+      if (pendingQuery === urlQuery) return;
+
+      e.preventDefault();
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      const nextParams = new URLSearchParams(location.search);
+      if (!pendingQuery) {
+        nextParams.delete('q');
+      } else {
+        nextParams.set('q', pendingQuery);
+      }
+      const qs = nextParams.toString();
+      const nextFrom = `/${qs ? `?${qs}` : ''}`;
+
+      window.history.replaceState(null, '', nextFrom);
+      lastSyncedQueryRef.current = pendingQuery;
+      navigate(`/rezept/${recipeId}`, { state: { from: nextFrom } });
+    },
+    [urlQuery, location.search, navigate],
+  );
 
   const sortedRecipes = useMemo(() => sortRecipeList(recipes, sort), [recipes, sort]);
 
-  const isFiltered = Boolean(query.trim()) || selectedIngredients.length > 0;
+  const isFiltered = Boolean(urlQuery.trim()) || selectedIngredients.length > 0;
   const showAlphaBar =
     sort === 'az' &&
     !isFiltered &&
@@ -456,8 +600,9 @@ export default function CollectionPage() {
     };
   }, [showAlphaBar, sortedRecipes]);
 
-  // Build unique ingredients across unfiltered collection for "Was hast du da?"
+  // Build unique ingredients across unfiltered collection for "Was hast du da?" (lazy when open)
   const allIngredientOptions = useMemo(() => {
+    if (!pantrySheetOpen) return [];
     const byKey = new Map();
     for (const recipe of allRecipes) {
       const seenInRecipe = new Set();
@@ -488,25 +633,25 @@ export default function CollectionPage() {
       }
     }
     return Array.from(byKey.values());
-  }, [allRecipes, pantryStaples]);
+  }, [pantrySheetOpen, allRecipes, pantryStaples]);
 
   // Matching recipes in "Was hast du da?" based on selectedIngredients (allRecipes unfiltered!)
   const sheetMatchingRecipes = useMemo(() => {
+    if (!pantrySheetOpen) return [];
     if (selectedIngredients.length === 0) return allRecipes;
     return allRecipes.filter((recipe) =>
       selectedIngredients.every((term) => recipeMatchesIngredientTerm(recipe, term)),
     );
-  }, [allRecipes, selectedIngredients]);
+  }, [pantrySheetOpen, allRecipes, selectedIngredients]);
 
-  const combinableIngredients = useMemo(() => {
+  const ingredientCounts = useMemo(() => {
+    if (!pantrySheetOpen) return [];
     const selectedNorms = new Set(
       selectedIngredients.map((s) => normalizeIngredientName(s) || s.toLowerCase()),
     );
-    const filterText = sheetSearch.trim().toLowerCase();
 
     return allIngredientOptions
       .filter((opt) => !selectedNorms.has(opt.key))
-      .filter((opt) => !filterText || opt.label.toLowerCase().includes(filterText))
       .map((opt) => {
         const count = sheetMatchingRecipes.filter((recipe) =>
           recipeMatchesIngredientTerm(recipe, opt.label),
@@ -529,7 +674,16 @@ export default function CollectionPage() {
 
         return a.label.localeCompare(b.label, 'de', { sensitivity: 'base' });
       });
-  }, [allIngredientOptions, selectedIngredients, sheetSearch, sheetMatchingRecipes]);
+  }, [pantrySheetOpen, allIngredientOptions, sheetMatchingRecipes, selectedIngredients]);
+
+  const combinableIngredients = useMemo(() => {
+    if (!pantrySheetOpen) return [];
+    const filterText = sheetSearch.trim().toLowerCase();
+    if (!filterText) return ingredientCounts;
+    return ingredientCounts.filter((opt) =>
+      opt.label.toLowerCase().includes(filterText),
+    );
+  }, [pantrySheetOpen, ingredientCounts, sheetSearch]);
 
   const handleToggleSheetIngredient = (label) => {
     updateIngredientsParam((prev) => {
@@ -550,7 +704,7 @@ export default function CollectionPage() {
 
   const currentSortMeta = SORT_OPTIONS.find((opt) => opt.value === sort) || SORT_OPTIONS[0];
   const hasSelectedIngredients = selectedIngredients.length > 0;
-  const searchPaddingRight = query
+  const searchPaddingRight = inputQuery
     ? hasSelectedIngredients
       ? 'pr-[92px]'
       : 'pr-[82px]'
@@ -583,16 +737,19 @@ export default function CollectionPage() {
           />
           <input
             type="search"
-            value={query}
-            onChange={(e) => updateQueryParam(e.target.value)}
+            value={inputQuery}
+            onChange={(e) => setInputQuery(e.target.value)}
             placeholder="Gericht oder Zutat suchen"
             aria-label="Nach Gericht oder Zutaten suchen"
             className={`w-full h-11 pl-10 ${searchPaddingRight} rounded-[10px] bg-card border border-hairline-strong text-sm text-ink placeholder:text-ink-muted focus:border-accent transition-colors duration-150`}
           />
-          {query && (
+          {inputQuery && (
             <button
               type="button"
-              onClick={() => updateQueryParam('')}
+              onClick={() => {
+                setInputQuery('');
+                flushQueryToUrl('');
+              }}
               aria-label="Suche zurücksetzen"
               className={`absolute ${
                 hasSelectedIngredients ? 'right-[54px]' : 'right-[42px]'
@@ -710,42 +867,12 @@ export default function CollectionPage() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3">
-            {sortedRecipes.map((recipe) => {
-              const totalMinutes = getTotalMinutes(recipe);
-              return (
-                <Link
-                  key={recipe.id}
-                  ref={(el) => {
-                    if (el) cardRefs.current[recipe.id] = el;
-                    else delete cardRefs.current[recipe.id];
-                  }}
-                  to={`/rezept/${recipe.id}`}
-                  state={{ from: `/${location.search}` }}
-                  className="scroll-mt-4 group flex flex-col rounded-[14px] bg-card border border-hairline overflow-hidden shadow-card hover:border-hairline-strong active:scale-[0.98] transition-[border-color,transform] duration-150"
-                >
-                  <div className="aspect-[4/3] w-full overflow-hidden bg-raised border-b border-hairline">
-                    <RecipeImage
-                      src={recipe.imageUrl}
-                      alt={recipe.title}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="p-3 flex-1 flex flex-col justify-between gap-2 min-w-0">
-                    <h2 className="font-editorial text-[16px] font-medium text-ink leading-[1.25] line-clamp-2">
-                      {recipe.title}
-                    </h2>
-                    {totalMinutes !== null && (
-                      <div className="flex items-center gap-1.5 text-xs text-ink-muted tabular-nums">
-                        <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-                        <span>{totalMinutes} Min.</span>
-                      </div>
-                    )}
-                  </div>
-                </Link>
-              );
-            })}
-          </div>
+          <RecipeGrid
+            recipes={sortedRecipes}
+            locationSearch={location.search}
+            cardRefs={cardRefs}
+            onCardClick={handleCardClick}
+          />
         )}
       </section>
 
@@ -862,6 +989,56 @@ export default function CollectionPage() {
         title="Was hast du da?"
         subtitle="Zutaten aus deiner Sammlung kombinieren"
         closeLabel="Zutatenauswahl schließen"
+        panelClassName="h-[85vh] supports-[height:100dvh]:h-[85dvh] max-h-[85vh] supports-[height:100dvh]:max-h-[85dvh]"
+        stickyHeader={
+          <div className="space-y-3 min-w-0">
+            <div className="relative">
+              <Search
+                className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={sheetSearch}
+                onChange={(e) => setSheetSearch(e.target.value)}
+                placeholder="Zutat suchen"
+                aria-label="Zutat suchen"
+                className={`w-full h-11 pl-9 ${
+                  sheetSearch ? 'pr-10' : 'pr-3'
+                } rounded-[10px] bg-paper border border-hairline-strong text-sm text-ink placeholder:text-ink-muted focus:border-accent`}
+              />
+              {sheetSearch && (
+                <button
+                  type="button"
+                  onClick={() => setSheetSearch('')}
+                  aria-label="Zutatensuche zurücksetzen"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-ink-muted hover:text-ink transition-colors duration-150"
+                >
+                  <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {hasSelectedIngredients && (
+              <div className="flex flex-wrap gap-2 min-w-0">
+                {selectedIngredients.map((ing) => (
+                  <button
+                    key={ing}
+                    type="button"
+                    title={ing}
+                    onClick={() => handleRemoveSelectedIngredient(ing)}
+                    aria-label={`${ing} entfernen`}
+                    className="inline-flex items-center gap-1.5 h-8 max-w-full min-w-0 overflow-hidden pl-2.5 pr-2 rounded-[8px] bg-accent text-card text-xs font-medium hover:bg-accent-hover transition-colors duration-150"
+                  >
+                    <span className="truncate">{ing}</span>
+                    <X className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        }
         footer={
           <div className="flex items-center gap-2">
             <button
@@ -885,87 +1062,39 @@ export default function CollectionPage() {
           </div>
         }
       >
-        <div className="space-y-3 min-w-0">
-          <div className="relative">
-            <Search
-              className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={sheetSearch}
-              onChange={(e) => setSheetSearch(e.target.value)}
-              placeholder="Zutat suchen"
-              aria-label="Zutat suchen"
-              className={`w-full h-11 pl-9 ${
-                sheetSearch ? 'pr-10' : 'pr-3'
-              } rounded-[10px] bg-paper border border-hairline-strong text-sm text-ink placeholder:text-ink-muted focus:border-accent`}
-            />
-            {sheetSearch && (
-              <button
-                type="button"
-                onClick={() => setSheetSearch('')}
-                aria-label="Zutatensuche zurücksetzen"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-ink-muted hover:text-ink transition-colors duration-150"
-              >
-                <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          {hasSelectedIngredients && (
-            <div className="flex flex-wrap gap-2 min-w-0">
-              {selectedIngredients.map((ing) => (
+        <div className="space-y-2.5 min-w-0">
+          <p className="text-xs text-ink-muted">Kombinierbar</p>
+          <div className="flex flex-wrap gap-2 min-w-0">
+            {combinableIngredients.map((opt) => {
+              const disabledLook = opt.count === 0;
+              const fullLabel =
+                opt.count > 0 ? `${opt.label} (${opt.count})` : opt.label;
+              return (
                 <button
-                  key={ing}
+                  key={opt.key}
                   type="button"
-                  title={ing}
-                  onClick={() => handleRemoveSelectedIngredient(ing)}
-                  aria-label={`${ing} entfernen`}
-                  className="inline-flex items-center gap-1.5 h-8 max-w-full min-w-0 overflow-hidden pl-2.5 pr-2 rounded-[8px] bg-accent text-card text-xs font-medium hover:bg-accent-hover transition-colors duration-150"
+                  title={fullLabel}
+                  onClick={() => handleToggleSheetIngredient(opt.label)}
+                  className={`inline-flex items-center gap-1.5 h-[34px] max-w-full min-w-0 overflow-hidden px-2.5 rounded-[8px] border text-xs font-medium transition-colors duration-150 ${
+                    disabledLook
+                      ? 'bg-paper border-hairline text-ink-muted opacity-42 hover:opacity-75'
+                      : 'bg-paper border-hairline-strong text-ink hover:bg-raised/60'
+                  }`}
                 >
-                  <span className="truncate">{ing}</span>
-                  <X className="w-3 h-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">{opt.label}</span>
+                  {opt.count > 0 && (
+                    <span className="shrink-0 font-normal text-ink-muted tabular-nums">
+                      {opt.count}
+                    </span>
+                  )}
                 </button>
-              ))}
-            </div>
-          )}
-
-          <div className="pt-1 space-y-2.5 min-w-0">
-            <p className="text-xs text-ink-muted">Kombinierbar</p>
-            <div className="flex flex-wrap gap-2 min-w-0">
-              {combinableIngredients.map((opt) => {
-                const disabledLook = opt.count === 0;
-                const fullLabel =
-                  opt.count > 0 ? `${opt.label} (${opt.count})` : opt.label;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    title={fullLabel}
-                    onClick={() => handleToggleSheetIngredient(opt.label)}
-                    className={`inline-flex items-center gap-1.5 h-[34px] max-w-full min-w-0 overflow-hidden px-2.5 rounded-[8px] border text-xs font-medium transition-colors duration-150 ${
-                      disabledLook
-                        ? 'bg-paper border-hairline text-ink-muted opacity-42 hover:opacity-75'
-                        : 'bg-paper border-hairline-strong text-ink hover:bg-raised/60'
-                    }`}
-                  >
-                    <span className="truncate">{opt.label}</span>
-                    {opt.count > 0 && (
-                      <span className="shrink-0 font-normal text-ink-muted tabular-nums">
-                        {opt.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              {combinableIngredients.length === 0 && (
-                <p className="text-xs text-ink-muted py-2">
-                  Keine weiteren Zutaten gefunden.
-                </p>
-              )}
-            </div>
+              );
+            })}
+            {combinableIngredients.length === 0 && (
+              <p className="text-xs text-ink-muted py-2">
+                Keine weiteren Zutaten gefunden.
+              </p>
+            )}
           </div>
         </div>
       </BottomSheet>

@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { useLayoutEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import CollectionPage from './pages/CollectionPage.jsx';
 import ImportPage from './pages/ImportPage.jsx';
 import RecipeDetailPage from './pages/RecipeDetailPage.jsx';
@@ -8,9 +9,18 @@ import SettingsUnitsPage from './pages/SettingsUnitsPage.jsx';
 import SettingsPantryPage from './pages/SettingsPantryPage.jsx';
 import AdminPage from './pages/AdminPage.jsx';
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
+      <ScrollToTop />
       <Routes>
         <Route path="/" element={<CollectionPage />} />
         <Route path="/import" element={<ImportPage />} />

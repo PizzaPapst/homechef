@@ -68,9 +68,25 @@ const ADDITIONAL_UOMS = {
   kg: { short: 'kg', plural: 'Kilogramm', alternates: ['kilo', 'Kilogramm'] },
   l: { short: 'l', plural: 'Liter', alternates: ['Liter'] },
   ml: { short: 'ml', plural: 'Milliliter', alternates: ['mL', 'Milliliter'] },
-  Dose: { short: 'Dose', plural: 'Dosen', alternates: ['Dosen', 'Dose(n)'] },
+  Dose: {
+    short: 'Dose',
+    plural: 'Dosen',
+    alternates: ['Dosen', 'Dose(n)', 'Dose/n', 'kl. Dose', 'kl. Dose/n'],
+  },
+  Stange: { short: 'Stange', plural: 'Stangen', alternates: ['Stangen'] },
+  Becher: { short: 'Becher', plural: 'Becher', alternates: [] },
+  Scheibe: { short: 'Scheibe', plural: 'Scheiben', alternates: ['Scheiben'] },
+  Zweig: { short: 'Zweig', plural: 'Zweige', alternates: ['Zweige'] },
+  Blatt: { short: 'Blatt', plural: 'Blätter', alternates: ['Blätter', 'Blaetter'] },
+  Kopf: { short: 'Kopf', plural: 'Köpfe', alternates: ['Köpfe', 'Koepfe'] },
+  Knolle: { short: 'Knolle', plural: 'Knollen', alternates: ['Knollen'] },
+  Glas: { short: 'Glas', plural: 'Gläser', alternates: ['Gläser', 'Glaeser'] },
   Zehe: { short: 'Zehe', plural: 'Zehen', alternates: ['Zehen', 'Zehe(n)', 'Knoblauchzehe'] },
-  Pck: { short: 'Pck.', plural: 'Packungen', alternates: ['Pck.', 'Packung', 'Packungen'] },
+  Pck: {
+    short: 'Pck.',
+    plural: 'Packungen',
+    alternates: ['Pck.', 'Packung', 'Packungen', 'Päckchen', 'Paeckchen'],
+  },
   Prise: { short: 'Prise', plural: 'Prisen', alternates: ['Prisen'] },
   Msp: { short: 'Msp.', plural: 'Messerspitzen', alternates: ['Msp.'] },
   Bund: { short: 'Bund', plural: 'Bund', alternates: [] },
@@ -504,16 +520,58 @@ export class ScraperService {
               mapped.description = cleanRecipeDescription(enriched.description);
             }
             if (enriched.items.length > 0) {
+              const hasExplicitIndices = enriched.items.some(
+                (e) => typeof e.index === 'number' && Number.isInteger(e.index),
+              );
               mapped.ingredients = mapped.ingredients.map((ing, idx) => {
-                const match =
-                  enriched.items.find(
-                    (e) => e.name.toLowerCase() === ing.name.toLowerCase(),
-                  ) ?? enriched.items[idx];
+                const match = hasExplicitIndices
+                  ? enriched.items.find((e) => e.index === idx) ??
+                    enriched.items.find(
+                      (e) => e.name.toLowerCase() === ing.name.toLowerCase(),
+                    )
+                  : enriched.items.find(
+                      (e) => e.name.toLowerCase() === ing.name.toLowerCase(),
+                    ) ?? enriched.items[idx];
+
+                const cleanedName =
+                  typeof match?.name === 'string' && match.name.trim().length > 0
+                    ? cleanIngredientName(match.name.trim()) || match.name.trim()
+                    : ing.name;
+
+                const nextAmount =
+                  typeof match?.amount === 'number' &&
+                  Number.isFinite(match.amount) &&
+                  match.amount > 0
+                    ? match.amount
+                    : match?.amount === null && ing.amount === null
+                      ? null
+                      : ing.amount;
+
+                const nextUnit =
+                  typeof match?.unit === 'string' && match.unit.trim().length > 0
+                    ? normalizeShoppingUnit(match.unit) ?? ing.unit
+                    : match?.unit === null &&
+                        ing.amount === null &&
+                        match?.amount === null
+                      ? null
+                      : ing.unit;
+
+                const nextStepNumber =
+                  ing.stepNumber ??
+                  (typeof match?.stepNumber === 'number' &&
+                  Number.isInteger(match.stepNumber) &&
+                  match.stepNumber > 0
+                    ? match.stepNumber
+                    : null);
+
                 return {
                   ...ing,
+                  name: cleanedName,
+                  amount: nextAmount,
+                  unit: nextUnit,
                   // Ticket 12 §3: NEVER overwrite deterministic normalizedName from AI
-                  normalizedName: normalizeIngredientName(ing.name),
-                  stepNumber: ing.stepNumber ?? match?.stepNumber ?? null,
+                  normalizedName: normalizeIngredientName(cleanedName),
+                  stepNumber: nextStepNumber,
                 };
               });
             }
@@ -629,7 +687,8 @@ export class ScraperService {
     const ingredients: ConvertibleIngredient[] = (shape.ingredients ?? [])
       .filter((ing) => ing?.name && ing.name.trim().length > 0)
       .map((ing, idx) => {
-        const name = ing.name.trim();
+        const rawName = ing.name.trim();
+        const name = cleanIngredientName(rawName) || rawName;
         return {
           name,
           normalizedName: normalizeIngredientName(name),
@@ -807,7 +866,8 @@ export class ScraperService {
             });
             if (parsed && parsed.length > 0) {
               const first = parsed[0];
-              const name = (first.description || cleaned).trim();
+              const rawParsedName = (first.description || cleaned).trim();
+              const name = cleanIngredientName(rawParsedName) || rawParsedName;
               return {
                 name,
                 normalizedName: normalizeIngredientName(name),
@@ -832,7 +892,8 @@ export class ScraperService {
         }
 
         if (ing && typeof ing === 'object' && ing.name) {
-          const name = decodeHtmlEntities(String(ing.name)).trim();
+          const decoded = decodeHtmlEntities(String(ing.name)).trim();
+          const name = cleanIngredientName(decoded) || decoded;
           return {
             name,
             normalizedName: normalizeIngredientName(name),

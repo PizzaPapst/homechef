@@ -8,6 +8,8 @@ export default function BottomSheet({
   title,
   subtitle,
   closeLabel = 'Schließen',
+  panelClassName = '',
+  stickyHeader = null,
   children,
   footer,
 }) {
@@ -48,7 +50,7 @@ export default function BottomSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative z-10 w-full max-w-[430px] max-h-[85vh] flex flex-col bg-card rounded-t-[20px] border-t border-x border-hairline shadow-sheet overflow-hidden"
+        className={`relative z-10 w-full max-w-[430px] max-h-[85vh] supports-[height:100dvh]:max-h-[85dvh] flex flex-col bg-card rounded-t-[20px] border-t border-x border-hairline shadow-sheet overflow-hidden${panelClassName ? ` ${panelClassName}` : ''}`}
       >
         <div className="pt-2.5 pb-1 flex justify-center shrink-0">
           <div
@@ -81,7 +83,13 @@ export default function BottomSheet({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-3">
+        {stickyHeader && (
+          <div className="max-h-[30vh] supports-[height:100dvh]:max-h-[30dvh] overflow-y-auto overflow-x-hidden px-4 pt-3 pb-2.5 border-b border-hairline bg-card shrink-0">
+            {stickyHeader}
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3">
           {children}
         </div>
 

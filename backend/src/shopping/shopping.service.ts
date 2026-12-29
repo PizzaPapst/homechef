@@ -37,6 +37,37 @@ export interface ShoppingListPayload {
   lastUpdated: string;
 }
 
+export interface BringExportRequest {
+  headers?: Record<string, string | string[] | undefined>;
+  protocol?: string;
+}
+
+function firstHeaderValue(value: string | string[] | undefined): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (typeof raw !== 'string') return '';
+  return raw.split(',')[0].trim();
+}
+
+function resolveRequestOrigin(req?: BringExportRequest): string {
+  const rawProto = (
+    firstHeaderValue(req?.headers?.['x-forwarded-proto']) ||
+    (typeof req?.protocol === 'string' ? req.protocol.trim() : '') ||
+    'https'
+  ).toLowerCase();
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+
+  const rawHost =
+    firstHeaderValue(req?.headers?.['x-forwarded-host']) ||
+    firstHeaderValue(req?.headers?.['host']) ||
+    'localhost:8080';
+
+  try {
+    return new URL(`${proto}://${rawHost}`).origin;
+  } catch {
+    return 'https://localhost:8080';
+  }
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -380,11 +411,13 @@ export class ShoppingService {
     return { deleted: true, id, ...payload };
   }
 
-  async buildBringExportHtml(): Promise<string> {
+  async buildBringExportHtml(req?: BringExportRequest): Promise<string> {
+    const origin = resolveRequestOrigin(req);
     const openItems = await this.prisma.shoppingItem.findMany({
       where: { checked: false },
       orderBy: [{ id: 'asc' }],
     });
+    const recipes = await this.buildActiveRecipeSources(openItems);
 
     const recipeIngredient = openItems.map((item) => {
       const parts: string[] = [];
@@ -398,13 +431,44 @@ export class ShoppingService {
       return parts.join(' ').trim();
     });
 
+    const recipeName =
+      recipes.length === 1 && recipes[0].recipeTitle
+        ? recipes[0].recipeTitle
+        : 'Rezeptbuch Einkaufsliste';
+
+    let imageUrl = `${origin}/icons/icon-512.png`;
+    if (recipes.length === 1 && recipes[0].imageUrl) {
+      try {
+        const resolved = new URL(recipes[0].imageUrl, origin);
+        if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+          imageUrl = resolved.toString();
+        }
+      } catch {
+        imageUrl = `${origin}/icons/icon-512.png`;
+      }
+    }
+
     const jsonLd = {
       '@context': 'https://schema.org',
       '@type': 'Recipe',
-      name: 'Einkaufsliste',
+      name: recipeName,
+      author: {
+        '@type': 'Organization',
+        name: 'Rezeptbuch',
+      },
+      image: imageUrl,
       recipeYield: '1',
       recipeIngredient,
+      recipeInstructions: [
+        {
+          '@type': 'HowToStep',
+          text: 'Zutaten laut Einkaufsliste einkaufen.',
+        },
+      ],
     };
+
+    const serializedJsonLd = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
+    const escapedTitle = escapeHtml(recipeName);
 
     const listItemsHtml =
       recipeIngredient.length > 0
@@ -418,12 +482,12 @@ export class ShoppingService {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Einkaufsliste</title>
-  <script type="application/ld+json">${JSON.stringify(jsonLd)}</script>
+  <title>${escapedTitle}</title>
+  <script type="application/ld+json">${serializedJsonLd}</script>
 </head>
 <body>
   <main>
-    <h1>Einkaufsliste</h1>
+    <h1>${escapedTitle}</h1>
     <ul>
 ${listItemsHtml}
     </ul>

@@ -20,6 +20,31 @@ const UNIT_ALIAS_MAP: Record<string, string> = {
   knoblauchzehen: 'Zehe',
   dose: 'Dose',
   dosen: 'Dose',
+  'dose/n': 'Dose',
+  'kl. dose': 'Dose',
+  'kl. dose/n': 'Dose',
+  'kl. dosen': 'Dose',
+  'gr. dose': 'Dose',
+  'gr. dose/n': 'Dose',
+  'gr. dosen': 'Dose',
+  zweig: 'Zweig',
+  zweige: 'Zweig',
+  'zweig/e': 'Zweig',
+  blatt: 'Blatt',
+  blätter: 'Blatt',
+  blaetter: 'Blatt',
+  'blatt/blätter': 'Blatt',
+  'blatt/blaetter': 'Blatt',
+  kopf: 'Kopf',
+  köpfe: 'Kopf',
+  koepfe: 'Kopf',
+  knolle: 'Knolle',
+  knollen: 'Knolle',
+  glas: 'Glas',
+  gläser: 'Glas',
+  glaeser: 'Glas',
+  'glas/gläser': 'Glas',
+  'glas/glaeser': 'Glas',
   g: 'g',
   gr: 'g',
   gramm: 'g',
@@ -72,7 +97,11 @@ export function normalizeShoppingUnit(unit?: string | null): string | null {
   const trimmed = unit.trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
-  return UNIT_ALIAS_MAP[lower] ?? trimmed;
+  const strippedLower = trimmed
+    .replace(/(?:\/n|\(n\)|\(e\))$/i, '')
+    .trim()
+    .toLowerCase();
+  return UNIT_ALIAS_MAP[lower] ?? UNIT_ALIAS_MAP[strippedLower] ?? trimmed;
 }
 
 function roundAmount(value: number): number {

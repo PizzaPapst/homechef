@@ -36,10 +36,22 @@ export interface EnrichedImportedRecipe {
   title?: string;
   description?: string | null;
   items: Array<{
+    index?: number;
     name: string;
+    amount?: number | null;
+    unit?: string | null;
     stepNumber: number | null;
   }>;
 }
+
+const INGREDIENT_CLEANING_RULES_PROMPT = [
+  'Zutaten-Bereinigungsregeln (zwingend beachten):',
+  '- Keine Marken-, Handels- oder Eigenmarken-Namen in name: REWE Regional, REWE Bio, REWE Beste Wahl, REWE Feine Welt, EDEKA Bio, Gut & Günstig, ja!, K-Classic etc. konsequent entfernen (z. B. "REWE Regional Kohlrabi" -> "Kohlrabi").',
+  '- Menge & Einheit sauber von name trennen: Verpackungs- und Stück-Einheiten (Dose, Stange, Bund, Becher, Pck., Scheibe, Zweig, Zehe, Knolle, Kopf, Glas) gehören ausschließlich in amount + unit, NIEMALS in name (z. B. "1 Stange REWE Regional Lauch" -> amount: 1, unit: "Stange", name: "Lauch").',
+  '- Steht im String eine exakte metrische Gewichts- oder Volumenangabe (z. B. "1 kl. Dose/n Kidneybohnen (ca. 400 g)" oder "1 kl. Dose/n Mais (ca. 330 g)"), bevorzuge diese als amount/unit (amount: 400, unit: "g", name: "Kidneybohnen"), sonst amount: 1, unit: "Dose" – niemals "kl. Dose/n" im Namen.',
+  '- Natürliche, knappe Kochbuch-Namen auf Deutsch: verschachtelte Doppel-Klammern und Beispiel-Romane entfernen ("Gewürzmischung (mexikanische (z. B. Taco-Gewürz))" -> "Mexikanische Gewürzmischung" oder "Taco-Gewürz"), invertierte Adjektive glätten ("Gouda, geriebener" -> "Geriebener Gouda"; "Tomaten, stückige" -> "Stückige Tomaten"), reine Verwendungszusätze ("zum Arbeiten", "zum Bestäuben", "für die Form", "nach Geschmack") und irrelevante Sortenklammern wie "(vorwiegend festkochend)" weglassen.',
+  '- Produktverändernde Begriffe UNBEDINGT erhalten: z. B. "stückige Tomaten", "passierte Tomaten", "geschälte Tomaten", "Kokosmilch", "Knoblauchpulver", "Paprikapulver", "Roggenmehl", "Dinkelmehl", "Vollkornmehl", "Vanillezucker", "Puderzucker" niemals auf generische Grundbegriffe verkürzen.',
+].join(' ');
 
 export interface SubstituteSuggestion {
   name: string;
@@ -183,6 +195,7 @@ export class AiService {
                 '- title: Nur der kurze, präzise Name des Gerichts auf Deutsch – ohne "Rezept", Adjektiv-Ketten (wie "einfach & lecker", "wie beim Italiener"), Autoren- oder Portalnamen.',
                 '- description: Maximal 1–2 sehr kurze, sachliche Sätze zu Charakter/Kernzutaten des Gerichts (oder null) – keine Blog-Einleitungen, Werbung, Kochanfänger-Hinweise oder Eigenlob.',
                 '- Behalte Original-Maßeinheiten (z. B. cups, tbsp, oz, g, ml, EL, TL) unverändert bei, damit der Backend-Converter sie umrechnen kann.',
+                INGREDIENT_CLEANING_RULES_PROMPT,
                 '- Ordne jeder Zutat nach Möglichkeit eine passende stepNumber (1..n) zu.',
                 'Antworte ausschließlich mit einem validen JSON-Objekt im Schema: {"isRecipe": true, "title": string, "description": string|null, "servings": number, "prepTimeMinutes": number|null, "cookTimeMinutes": number|null, "ingredients": [{"name": string, "normalizedName": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}], "instructions": [{"stepNumber": number, "text": string}]}.',
               ].join(' '),
@@ -240,6 +253,7 @@ export class AiService {
                 '- title: Nur der kurze, präzise Name des Gerichts – ohne "Rezept", Hashtags, Emojis, Adjektiv-Ketten, Autoren- oder Portalnamen.',
                 '- description: Maximal 1–2 sehr kurze, sachliche Sätze zu Charakter/Kernzutaten (oder null) – keine Social-Floskeln oder Call-to-Actions.',
                 '- Behalte Mengenangaben und Maßeinheiten präzise bei (inkl. US-Einheiten wie cups, tbsp, tsp, oz, °F) und ordne jeder Zutat eine stepNumber (1..n) zu.',
+                INGREDIENT_CLEANING_RULES_PROMPT,
                 'Schema: {"isRecipe": true, "title": string, "description": string|null, "servings": number, "prepTimeMinutes": number|null, "cookTimeMinutes": number|null, "ingredients": [{"name": string, "normalizedName": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}], "instructions": [{"stepNumber": number, "text": string}]}.',
               ]
                 .filter(Boolean)
@@ -334,6 +348,7 @@ export class AiService {
                 '- title: Nur der kurze, präzise Name des Gerichts – ohne "Rezept", Adjektiv-Ketten, Autoren- oder Portalnamen.',
                 '- description: Maximal 1–2 sehr kurze, sachliche Sätze zu Charakter/Kernzutaten (oder null) – keine Werbung oder Blog-Floskeln.',
                 '- Behalte Original-Einheiten (auch cups/oz/°F) bei und ordne jeder Zutat nach Möglichkeit eine stepNumber (1..n) zu.',
+                INGREDIENT_CLEANING_RULES_PROMPT,
                 'Antworte ausschließlich mit einem validen JSON-Objekt im Schema: {"isRecipe": true, "title": string, "description": string|null, "servings": number, "prepTimeMinutes": number|null, "cookTimeMinutes": number|null, "ingredients": [{"name": string, "normalizedName": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}], "instructions": [{"stepNumber": number, "text": string}]}.',
               ].join(' '),
             },
@@ -376,6 +391,17 @@ export class AiService {
     const client = this.assertConfigured();
 
     try {
+      const payload = {
+        title: input.title,
+        description: input.description,
+        ingredients: input.ingredients.map((ing, index) => ({
+          index,
+          name: ing.name,
+          amount: ing.amount,
+          unit: ing.unit,
+        })),
+        instructions: input.instructions,
+      };
       const requestOptions = signal ? { signal } : undefined;
       const response = await client.chat.completions.create(
         {
@@ -386,16 +412,17 @@ export class AiService {
             {
               role: 'system',
               content: [
-                'Optimiere importierte Rezept-Metadaten kompakt in einem Durchgang:',
+                'Optimiere importierte Rezept-Metadaten und bereinige jede Zutat kompakt in einem Durchgang:',
                 '1. title: Kürze auf den reinen, präzisen Gerichtnamen ohne "Rezept", SEO-Zusätze ("einfach", "lecker", "wie beim Italiener"), Autoren- oder Portalnamen.',
                 '2. description: Kürze auf maximal 1–2 sehr kurze, sachliche Sätze zum Gericht selbst (oder null, falls der Originaltext nur aus Werbung/SEO/Floskeln besteht).',
-                '3. items: Ordne jeder Zutat die passende stepNumber (1..n oder null) aus den Zubereitungsschritten zu.',
-                'Antworte ausschließlich mit JSON: {"title": string, "description": string|null, "items": [{"name": string, "stepNumber": number|null}]}.',
+                '3. items: Gib für jede Eingabe-Zutat (per exakt beibehaltenem "index") bereinigt {index, name, amount, unit, stepNumber} zurück und ordne die passende stepNumber (1..n oder null) aus den Zubereitungsschritten zu.',
+                INGREDIENT_CLEANING_RULES_PROMPT,
+                'Antworte ausschließlich mit JSON: {"title": string, "description": string|null, "items": [{"index": number, "name": string, "amount": number|null, "unit": string|null, "stepNumber": number|null}]}.',
               ].join(' '),
             },
             {
               role: 'user',
-              content: JSON.stringify(input),
+              content: JSON.stringify(payload),
             },
           ],
         },
@@ -405,8 +432,51 @@ export class AiService {
       const parsed = this.extractJsonObject<{
         title?: string;
         description?: string | null;
-        items?: Array<{ name: string; stepNumber: number | null }>;
+        items?: Array<{
+          index?: unknown;
+          name?: unknown;
+          amount?: unknown;
+          unit?: unknown;
+          stepNumber?: unknown;
+        }>;
       }>(response.choices[0]?.message?.content);
+
+      const items: EnrichedImportedRecipe['items'] = Array.isArray(parsed.items)
+        ? parsed.items
+            .filter(
+              (item): item is Record<string, unknown> =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                typeof item.name === 'string' &&
+                item.name.trim().length > 0,
+            )
+            .map((item) => {
+              const entry: EnrichedImportedRecipe['items'][number] = {
+                name: (item.name as string).trim(),
+                stepNumber:
+                  typeof item.stepNumber === 'number' &&
+                  Number.isInteger(item.stepNumber)
+                    ? item.stepNumber
+                    : null,
+              };
+              if (typeof item.index === 'number' && Number.isInteger(item.index)) {
+                entry.index = item.index;
+              }
+              if (item.amount !== undefined) {
+                entry.amount =
+                  typeof item.amount === 'number' && Number.isFinite(item.amount)
+                    ? item.amount
+                    : null;
+              }
+              if (item.unit !== undefined) {
+                entry.unit =
+                  typeof item.unit === 'string' && item.unit.trim().length > 0
+                    ? item.unit.trim()
+                    : null;
+              }
+              return entry;
+            })
+        : [];
 
       return {
         title: typeof parsed.title === 'string' ? parsed.title : undefined,
@@ -414,7 +484,7 @@ export class AiService {
           parsed.description === null || typeof parsed.description === 'string'
             ? parsed.description
             : undefined,
-        items: Array.isArray(parsed.items) ? parsed.items : [],
+        items,
       };
     } catch (err) {
       this.handleOpenAiError(err, signal);
@@ -544,8 +614,12 @@ export class AiService {
         messages: [
           {
             role: 'system',
-            content:
-              'Du bist ein alltagsnaher Küchenberater. Schlage 2 bis 3 praxisnahe Ersatzzutaten auf Deutsch vor, die exakt zum Gerichtskontext (süß vs. herzhaft) passen. Antworte als JSON: {"substitutes": [{"name": string, "ratio": string, "hint": string}]}.',
+            content: [
+              'Du bist ein alltagsnaher Küchenberater. Schlage 2 bis 3 praxisnahe Ersatzzutaten auf Deutsch vor, die exakt zum Gerichtskontext (süß vs. herzhaft) passen.',
+              'WICHTIG für ratio: ratio muss kurz und kompakt sein (z. B. "1:1", "1:2", "60 g pro Ei", "0,5 TL pro TL", maximal ca. 25 Zeichen).',
+              'Ausführliche Umrechnungs-, Misch- oder Anwendungshinweise gehören ausschließlich in hint, niemals in ratio.',
+              'Antworte ausschließlich als JSON: {"substitutes": [{"name": string, "ratio": string, "hint": string}]}.',
+            ].join(' '),
           },
           {
             role: 'user',

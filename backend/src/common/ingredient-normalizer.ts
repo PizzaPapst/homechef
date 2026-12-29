@@ -300,9 +300,27 @@ export function cleanIngredientName(raw: string): string {
   return raw
     .replace(/\(([^)]*)\)/g, (match, inner) => {
       const lower = inner.toLowerCase().trim();
-      if (lower === 'n' || lower === 's' || lower === 'en') return '';
+      if (lower === 'e' || lower === 'n' || lower === 's' || lower === 'en') {
+        return '';
+      }
       return match;
     })
+    .replace(
+      /\bREWE\s+(?:Regional|Bio|Beste\s+Wahl|Feine\s+Welt)\b/gi,
+      ' ',
+    )
+    .replace(/\bREWE\b/gi, ' ')
+    .replace(/\bEDEKA\s+Bio\b/gi, ' ')
+    .replace(/\bEDEKA\b/gi, ' ')
+    .replace(/\bGut\s*(?:&|und)\s*G(?:ü|ue)nstig\b/gi, ' ')
+    .replace(/\bK-Classic\b/gi, ' ')
+    .replace(/(?:^|\s)ja!(?=\s|,|;|$)/gi, ' ')
+    .replace(/\b(?:kl\.?|gr\.?)\s+Dose(?:\/n|n)?\b/gi, 'Dose')
+    .replace(/\b(Dose|Stange|Zehe|Scheibe|Knolle|Blume|Tasse)\/n\b/gi, '$1')
+    .replace(/\b(Zweig)\/e\b/gi, '$1')
+    .replace(/\b(Blatt)\/Bl(?:ä|ae)tter\b/gi, '$1')
+    .replace(/\b(Glas)\/Gl(?:ä|ae)ser\b/gi, '$1')
+    .replace(/\s+([,;])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
